@@ -1,0 +1,20 @@
+[Unit]
+Description=RDK X5 Smart Wellness Micro-Expression Mirror
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__WORKDIR__
+Environment="PYTHONUNBUFFERED=1"
+ExecStart=__WORKDIR__/.venv/bin/python -m src.main
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=10
+StandardOutput=null
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

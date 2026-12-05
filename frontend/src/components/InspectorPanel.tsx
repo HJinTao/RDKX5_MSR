@@ -9,6 +9,7 @@ interface InspectorPanelProps {
   reportLoading: boolean;
   reportError: string | null;
   onGenerateReport: () => void;
+  onSpeakAdvice: () => void;
 }
 
 type TabKey = "overview" | "metrics" | "report";
@@ -34,6 +35,7 @@ export function InspectorPanel({
   reportLoading,
   reportError,
   onGenerateReport,
+  onSpeakAdvice,
 }: InspectorPanelProps) {
   const [tab, setTab] = useState<TabKey>("overview");
 
@@ -46,18 +48,9 @@ export function InspectorPanel({
   const distEntries = Object.entries(snapshot?.emotion_distribution ?? {});
   const labelsCn = snapshot?.emotion_labels_cn ?? {};
 
-  const speakAdvice = () => {
-    if (!advice?.voice_text || !("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(advice.voice_text);
-    utter.lang = "zh-CN";
-    utter.rate = 0.96;
-    window.speechSynthesis.speak(utter);
-  };
-
   return (
     <aside className="flex min-h-0 flex-col border-t border-[var(--line)] bg-[var(--bg-surface)] lg:border-l lg:border-t-0">
-      {/* 清晰的标准三分段导航栏（零拥挤、焦点明确） */}
+      {/* 清晰的标准三分段导航栏 */}
       <nav
         aria-label="数据面板切换"
         className="flex shrink-0 border-b border-[var(--line)] px-5 lg:px-6"
@@ -92,7 +85,7 @@ export function InspectorPanel({
       <div className="flex-1 overflow-y-auto px-5 py-6 lg:px-6">
         {tab === "overview" && (
           <div className="space-y-6">
-            {/* 核心状态读数：三栏简洁数字，无冗余装饰 */}
+            {/* 核心状态读数 */}
             <div>
               <div className="flex items-baseline justify-between">
                 <div className="flex items-baseline gap-2.5">
@@ -190,7 +183,7 @@ export function InspectorPanel({
 
               <button
                 type="button"
-                onClick={speakAdvice}
+                onClick={onSpeakAdvice}
                 disabled={!advice?.voice_text}
                 className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-surface)] px-3.5 text-[13px] font-medium text-[var(--ink-1)] transition-colors hover:bg-[var(--bg-subtle)] disabled:opacity-40"
               >
@@ -300,9 +293,9 @@ export function InspectorPanel({
           <div className="space-y-5">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h2 className="text-[15px] font-semibold text-[var(--ink-1)]">本地健康评估小结</h2>
+                <h2 className="text-[15px] font-semibold text-[var(--ink-1)]">阶段健康评估小结</h2>
                 <p className="mt-0.5 text-[12.5px] text-[var(--ink-3)]">
-                  仅汇总脱敏统计数据，离线即可生成
+                  仅汇总脱敏数字统计，断网自动使用本地养生规则库
                 </p>
               </div>
               <button
@@ -324,24 +317,61 @@ export function InspectorPanel({
                   <h3 className="text-[16px] font-semibold text-[var(--ink-1)]">
                     {report.headline.replace(/\s*·\s*/g, "，")}
                   </h3>
-                  <span className="num text-[18px] font-semibold text-[var(--pine)]">
+                  <span className="num shrink-0 text-[18px] font-semibold text-[var(--pine)]">
                     {report.overall_score} 分
                   </span>
                 </div>
-                <div className="num text-[11.5px] text-[var(--ink-3)]">
-                  生成时间 {report.generated_at}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                  <span className="num text-[var(--ink-3)]">生成时间 {report.generated_at}</span>
+                  <span
+                    className={`rounded px-2 py-0.5 font-medium ${
+                      report.mode === "llm_enhanced"
+                        ? "bg-[var(--pine-tint)] text-[var(--pine)]"
+                        : "bg-[var(--bg-subtle)] text-[var(--ink-2)]"
+                    }`}
+                  >
+                    {report.mode_label ??
+                      (report.mode === "llm_enhanced" ? "大模型润色（仅脱敏统计）" : "本地离线规则库")}
+                  </span>
                 </div>
+
                 <p className="text-[13.5px] leading-relaxed text-[var(--ink-2)]">
                   {report.summary}
                 </p>
-                <ul className="space-y-2 border-t border-[var(--line)] pt-4 text-[13px] leading-relaxed text-[var(--ink-1)]">
-                  {report.key_findings.map((item, idx) => (
-                    <li key={idx} className="flex items-start gap-2">
-                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ink-3)]" />
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
+
+                <div className="border-t border-[var(--line)] pt-4">
+                  <h4 className="mb-2.5 text-[13px] font-semibold text-[var(--ink-1)]">
+                    监测数据摘要
+                  </h4>
+                  <ul className="space-y-2 text-[13px] leading-relaxed text-[var(--ink-2)]">
+                    {report.key_findings.map((item, idx) => (
+                      <li key={idx} className="flex items-start gap-2">
+                        <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ink-3)]" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                {report.recommendations && report.recommendations.length > 0 && (
+                  <div className="border-t border-[var(--line)] pt-4">
+                    <h4 className="mb-2.5 text-[13px] font-semibold text-[var(--ink-1)]">
+                      可执行调理建议
+                    </h4>
+                    <ul className="space-y-2 text-[13px] leading-snug text-[var(--ink-1)]">
+                      {report.recommendations.map((rec, idx) => (
+                        <li key={idx} className="flex items-start gap-2">
+                          <Check
+                            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--pine)]"
+                            strokeWidth={2}
+                          />
+                          <span>{rec}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="rounded-lg bg-[var(--bg-subtle)] p-5 text-[13px] text-[var(--ink-2)]">

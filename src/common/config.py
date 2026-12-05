@@ -22,6 +22,7 @@ class CaptureConfig:
     source_type: str = "mock"
     device_id: int = 0
     video_path: str = ""
+    demo_video_dir: str = "data/demo_videos"
     width: int = 640
     height: int = 480
     fps: int = 30
@@ -50,6 +51,9 @@ class WellnessConfig:
     tts_cooldown_seconds: int = 120
     llm_enabled: bool = False
     llm_timeout_seconds: int = 8
+    llm_api_base: str = ""
+    llm_api_key: str = field(default="", repr=False)
+    llm_model: str = ""
 
 
 @dataclass
@@ -128,6 +132,9 @@ def load_config(
             source_type=str(os.getenv("RDK_SOURCE_TYPE", cap_sec.get("source_type", "mock"))),
             device_id=int(os.getenv("RDK_CAMERA_ID", cap_sec.get("device_id", 0))),
             video_path=str(os.getenv("RDK_VIDEO_PATH", cap_sec.get("video_path", ""))),
+            demo_video_dir=str(
+                os.getenv("RDK_DEMO_VIDEO_DIR", cap_sec.get("demo_video_dir", "data/demo_videos"))
+            ),
             width=int(cap_sec.get("width", 640)),
             height=int(cap_sec.get("height", 480)),
             fps=int(cap_sec.get("fps", 30)),
@@ -144,11 +151,17 @@ def load_config(
         ),
         wellness=WellnessConfig(
             window_seconds=int(well_sec.get("window_seconds", 60)),
-            tts_enabled=bool(well_sec.get("tts_enabled", False)),
+            tts_enabled=str(
+                os.getenv("RDK_TTS_ENABLED", well_sec.get("tts_enabled", False))
+            ).lower()
+            in {"1", "true", "yes", "on"},
             tts_cooldown_seconds=int(well_sec.get("tts_cooldown_seconds", 120)),
             llm_enabled=str(os.getenv("LLM_ENABLED", well_sec.get("llm_enabled", False))).lower()
             in {"1", "true", "yes", "on"},
-            llm_timeout_seconds=int(well_sec.get("llm_timeout_seconds", 8)),
+            llm_timeout_seconds=min(8, max(1, int(well_sec.get("llm_timeout_seconds", 8)))),
+            llm_api_base=str(os.getenv("LLM_API_BASE", well_sec.get("llm_api_base", ""))).strip(),
+            llm_api_key=str(os.getenv("LLM_API_KEY", "")).strip(),
+            llm_model=str(os.getenv("LLM_MODEL", well_sec.get("llm_model", ""))).strip(),
         ),
         web=WebConfig(
             host=str(os.getenv("RDK_WEB_HOST", web_sec.get("host", "0.0.0.0"))),

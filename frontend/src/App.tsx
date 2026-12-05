@@ -11,9 +11,15 @@ export function App() {
     reportLoading,
     reportError,
     recalibrating,
+    sourceSwitching,
+    sourceNotice,
+    dismissSourceNotice,
     generateReport,
     recalibrateBaseline,
+    switchInputMode,
     switchScenario,
+    toggleTts,
+    speakAdviceNow,
   } = useWellnessStream();
 
   return (
@@ -22,13 +28,19 @@ export function App() {
         snapshot={snapshot}
         connection={connection}
         recalibrating={recalibrating}
+        sourceSwitching={sourceSwitching}
         onRecalibrate={() => void recalibrateBaseline()}
+        onSwitchInputMode={(mode) => void switchInputMode(mode)}
+        onToggleTts={() => void toggleTts()}
       />
 
       <main className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1.45fr)_minmax(380px,1fr)]">
         <VisionMirrorStage
           snapshot={snapshot}
+          sourceNotice={sourceNotice}
+          onDismissNotice={dismissSourceNotice}
           onSwitchScenario={(sc) => void switchScenario(sc)}
+          onSelectVideo={(vid) => void switchInputMode("video", vid)}
         />
         <InspectorPanel
           snapshot={snapshot}
@@ -36,6 +48,7 @@ export function App() {
           reportLoading={reportLoading}
           reportError={reportError}
           onGenerateReport={() => void generateReport()}
+          onSpeakAdvice={() => void speakAdviceNow()}
         />
       </main>
     </div>

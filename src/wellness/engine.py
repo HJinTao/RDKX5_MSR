@@ -5,8 +5,11 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from datetime import datetime
+from typing import Any
 
+from src.common.config import WellnessConfig
 from src.common.models import (
     CANONICAL_EMOTIONS,
     EMOTION_LABELS_CN,
@@ -17,6 +20,7 @@ from src.common.models import (
     TimelinePoint,
     WellnessSnapshot,
 )
+from src.wellness.llm_client import SanitizedStatsPayload, polish_report_with_llm
 from src.wellness.rules import evaluate_offline_advice
 
 MAX_TIMELINE_POINTS = 40
@@ -40,6 +44,17 @@ class WellnessEngine:
         """清空近期微表情事件缓存（重新校准基线时调用）。"""
         with self._lock:
             self._micro_events.clear()
+
+    def reset_window(self) -> None:
+        """清空滑动窗口统计与趋势缓存（切换输入源时调用）。"""
+        with self._lock:
+            self._samples.clear()
+            self._timeline.clear()
+            self._micro_events.clear()
+            self._latest_result = None
+            self._latest_physio = PhysioMetrics()
+            self._last_timeline_ts = 0.0
+            self._start_ts = time.time()
 
     def update(self, result: ExpressionResult) -> None:
         """写入一帧新的微表情分析结果，并按需追加趋势图采样点。"""
@@ -148,6 +163,13 @@ class WellnessEngine:
         source_name: str,
         backend_name: str,
         scenario: str,
+        input_mode: str = "camera",
+        available_videos: list[str] | None = None,
+        active_video: str = "",
+        tts_enabled: bool = False,
+        tts_backend: str = "browser",
+        voice_event_id: int = 0,
+        voice_event_text: str = "",
     ) -> WellnessSnapshot:
         """构建当前完整的健康快照，供看板 HTTP/WebSocket 直接消费。"""
         with self._lock:
@@ -196,10 +218,22 @@ class WellnessEngine:
             recent_micro_events=recent_events,
             calibrated=physio.calibrated,
             calibration_progress=physio.calibration_progress,
+            input_mode=input_mode,
+            available_videos=list(available_videos or []),
+            active_video=active_video,
+            tts_enabled=tts_enabled,
+            tts_backend=tts_backend,
+            voice_event_id=voice_event_id,
+            voice_event_text=voice_event_text,
         )
 
-    def generate_report(self) -> HealthReport:
-        """生成本次检测的离线微表情健康小结报告（不上传任何图像数据）。"""
+    def generate_report(
+        self,
+        wellness_cfg: WellnessConfig | None = None,
+        llm_transport: Callable[[str, dict[str, str], dict[str, Any], float], dict[str, Any]]
+        | None = None,
+    ) -> HealthReport:
+        """生成本次检测的微表情健康小结（默认离线规则库；开启大模型时仅传脱敏数字统计）。"""
         with self._lock:
             now_ts = time.time()
             self._prune_expired_locked(now_ts)
@@ -210,6 +244,8 @@ class WellnessEngine:
             micro_tag = self._samples[-1].micro_expression_tag if self._samples else "平稳自然"
             physio = self._latest_physio
 
+        fatigue_label = self._fatigue_level_label(fatigue)
+        mood_label = self._mood_state_label(wellness, stress)
         advice = evaluate_offline_advice(
             wellness_score=wellness,
             stress_score=stress,
@@ -225,7 +261,7 @@ class WellnessEngine:
         findings = [
             f"本次本地端侧共分析 {sample_count} 帧有效微表情样本（统计窗口 {self._window_seconds} 秒）。",
             f"主导情绪分布：{top_desc or '平和放松 100%'}。",
-            f"情绪压力指数 {stress}/100，疲劳度指数 {fatigue}/100（{self._fatigue_level_label(fatigue)}）。",
+            f"情绪压力指数 {stress}/100，疲劳度指数 {fatigue}/100（{fatigue_label}）。",
             f"近期典型微表情信号：「{micro_tag}」——{advice.micro_decode}",
         ]
         if physio.ear > 0.0:
@@ -235,9 +271,10 @@ class WellnessEngine:
                 f"瞬态微表情闪现 {physio.micro_events_per_min} 次/分。"
             )
 
-        return HealthReport(
+        effective_duration = min(duration, self._window_seconds)
+        baseline_report = HealthReport(
             generated_at=datetime.fromtimestamp(now_ts).strftime("%Y-%m-%d %H:%M:%S"),
-            duration_seconds=min(duration, self._window_seconds),
+            duration_seconds=effective_duration,
             sample_count=sample_count,
             mode="offline_rules",
             overall_score=wellness,
@@ -245,4 +282,34 @@ class WellnessEngine:
             summary=f"{advice.summary} {advice.tcm_tip}",
             key_findings=findings,
             recommendations=list(advice.actions),
+            mode_label="本地离线规则库",
+        )
+
+        if wellness_cfg is None or not wellness_cfg.llm_enabled:
+            return baseline_report
+
+        sanitized_stats = SanitizedStatsPayload(
+            duration_seconds=effective_duration,
+            sample_count=sample_count,
+            wellness_score=wellness,
+            stress_score=stress,
+            fatigue_score=fatigue,
+            fatigue_level=fatigue_label,
+            mood_state=mood_label,
+            dominant_emotion_cn=EMOTION_LABELS_CN.get(dominant, dominant),
+            micro_expression_tag=micro_tag,
+            emotion_distribution_cn={
+                EMOTION_LABELS_CN.get(k, k): v for k, v in sorted_emos if v > 0
+            },
+            perclos_pct=round(physio.perclos * 100.0, 1),
+            blink_rate=round(physio.blink_rate, 1),
+            yawn_count=physio.yawn_count,
+            brow_tension_pct=int(round(physio.brow_tension * 100.0)),
+            micro_events_per_min=physio.micro_events_per_min,
+        )
+        return polish_report_with_llm(
+            baseline_report=baseline_report,
+            stats=sanitized_stats,
+            cfg=wellness_cfg,
+            transport=llm_transport,
         )

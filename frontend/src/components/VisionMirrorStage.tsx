@@ -1,8 +1,12 @@
+import { X } from "lucide-react";
 import type { WellnessSnapshot } from "../types/wellness";
 
 interface VisionMirrorStageProps {
   snapshot: WellnessSnapshot | null;
+  sourceNotice: string | null;
+  onDismissNotice: () => void;
   onSwitchScenario: (scenario: string) => void;
+  onSelectVideo: (videoName: string) => void;
 }
 
 const DEMO_SCENARIOS = [
@@ -14,14 +18,36 @@ const DEMO_SCENARIOS = [
   { id: "anxious", label: "焦虑" },
 ] as const;
 
-export function VisionMirrorStage({ snapshot, onSwitchScenario }: VisionMirrorStageProps) {
-  const isLive = snapshot?.scenario === "live";
+export function VisionMirrorStage({
+  snapshot,
+  sourceNotice,
+  onDismissNotice,
+  onSwitchScenario,
+  onSelectVideo,
+}: VisionMirrorStageProps) {
+  const inputMode = snapshot?.input_mode ?? "camera";
+  const isRealInference = inputMode !== "mock";
   const events = snapshot?.recent_micro_events ?? [];
   const calibPct = Math.round((snapshot?.calibration_progress ?? 0) * 100);
   const physio = snapshot?.physio;
+  const availableVideos = snapshot?.available_videos ?? [];
 
   return (
     <section className="flex min-h-0 flex-col bg-[var(--bg-subtle)] p-4 lg:p-6">
+      {sourceNotice && (
+        <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-[var(--line-strong)] bg-[var(--amber-tint)] px-3.5 py-2 text-[12.5px] text-[var(--amber)]">
+          <span>{sourceNotice}</span>
+          <button
+            type="button"
+            onClick={onDismissNotice}
+            aria-label="关闭提示"
+            className="cursor-pointer rounded p-0.5 hover:bg-black/5"
+          >
+            <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+          </button>
+        </div>
+      )}
+
       {/* 主光学取景视窗：干净大比例，无四角黑胶囊遮挡 */}
       <div className="relative flex-1 overflow-hidden rounded-xl bg-[var(--bg-optical)] aspect-[4/3] lg:aspect-auto">
         <img
@@ -30,7 +56,7 @@ export function VisionMirrorStage({ snapshot, onSwitchScenario }: VisionMirrorSt
           className="block h-full w-full object-cover"
         />
 
-        {/* 左上仅保留极简摄像头来源字样 */}
+        {/* 左上仅保留极简视频源字样 */}
         <div className="pointer-events-none absolute left-3.5 top-3.5 rounded bg-black/55 px-2.5 py-1 text-[11.5px] font-medium text-white/90">
           {snapshot?.source_name ?? "摄像头初始化中"}
         </div>
@@ -55,23 +81,48 @@ export function VisionMirrorStage({ snapshot, onSwitchScenario }: VisionMirrorSt
         </div>
       </div>
 
-      {/* 底部精简信息轨：校准进度 + 瞬态微表情事件（或模拟切换） */}
+      {/* 底部精简信息轨：按实景/视频/模拟自适应 */}
       <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3">
-        {isLive ? (
+        {isRealInference ? (
           <>
-            <div className="flex items-center gap-2.5 text-[12.5px]">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  snapshot?.calibrated ? "bg-[var(--pine)]" : "bg-[var(--amber)]"
-                }`}
-              />
-              <span className="text-[var(--ink-2)]">
-                {snapshot?.calibrated
-                  ? "个人基线已校准"
-                  : snapshot?.face_detected
-                    ? `基线采集中 ${calibPct}%`
-                    : "正视镜头 3 秒自动校准基线"}
-              </span>
+            <div className="flex flex-wrap items-center gap-3 text-[12.5px]">
+              <div className="flex items-center gap-2">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    snapshot?.calibrated ? "bg-[var(--pine)]" : "bg-[var(--amber)]"
+                  }`}
+                />
+                <span className="text-[var(--ink-2)]">
+                  {snapshot?.calibrated
+                    ? "个人基线已校准"
+                    : snapshot?.face_detected
+                      ? `基线采集中 ${calibPct}%`
+                      : "正视镜头 3 秒自动校准基线"}
+                </span>
+              </div>
+
+              {inputMode === "video" && availableVideos.length > 1 && (
+                <div className="inline-flex rounded-lg border border-[var(--line)] bg-[var(--bg-surface)] p-0.5">
+                  {availableVideos.map((vid) => {
+                    const active = snapshot?.active_video === vid;
+                    const shortLabel = vid.replace(/\.[^.]+$/, "");
+                    return (
+                      <button
+                        key={vid}
+                        type="button"
+                        onClick={() => onSelectVideo(vid)}
+                        className={`cursor-pointer rounded-md px-2 py-0.5 text-[11.5px] transition-colors ${
+                          active
+                            ? "bg-[var(--ink-1)] font-medium text-white"
+                            : "text-[var(--ink-2)] hover:text-[var(--ink-1)]"
+                        }`}
+                      >
+                        {shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2 text-[12px]">

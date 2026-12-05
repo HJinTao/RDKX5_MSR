@@ -132,6 +132,13 @@ class WellnessSnapshot:
     recent_micro_events: list[MicroExpressionEvent] = field(default_factory=list)
     calibrated: bool = False
     calibration_progress: float = 0.0
+    input_mode: str = "camera"
+    available_videos: list[str] = field(default_factory=list)
+    active_video: str = ""
+    tts_enabled: bool = False
+    tts_backend: str = "browser"
+    voice_event_id: int = 0
+    voice_event_text: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """转换为可直接 JSON 序列化的字典。"""
@@ -153,6 +160,7 @@ class HealthReport:
     summary: str
     key_findings: list[str] = field(default_factory=list)
     recommendations: list[str] = field(default_factory=list)
+    mode_label: str = "本地离线规则库"
 
     def to_dict(self) -> dict[str, Any]:
         """转换为字典。"""

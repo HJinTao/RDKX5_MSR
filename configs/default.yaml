@@ -10,6 +10,8 @@ capture:
   # MIPI 槽位：-1 自动探测 CAM0/CAM2；0=CAM0；1=CAM2（USB 摄像头则填 0/1）
   device_id: -1
   video_path: ""
+  # 本地多表情测试视频演示包目录（文件不入 Git，页面顶部可一键切换回放）
+  demo_video_dir: "data/demo_videos"
   width: 640
   height: 480
   fps: 30

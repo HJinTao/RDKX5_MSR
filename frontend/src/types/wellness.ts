@@ -1,4 +1,5 @@
 export type AdviceLevel = "good" | "notice" | "warning";
+export type InputMode = "camera" | "video" | "mock";
 
 export interface TimelinePoint {
   timestamp: number;
@@ -72,6 +73,13 @@ export interface WellnessSnapshot {
   recent_micro_events: MicroExpressionEvent[];
   calibrated: boolean;
   calibration_progress: number;
+  input_mode: InputMode;
+  available_videos: string[];
+  active_video: string;
+  tts_enabled: boolean;
+  tts_backend: string;
+  voice_event_id: number;
+  voice_event_text: string;
 }
 
 export interface HealthReport {
@@ -79,6 +87,7 @@ export interface HealthReport {
   duration_seconds: number;
   sample_count: number;
   mode: string;
+  mode_label?: string;
   overall_score: number;
   headline: string;
   summary: string;

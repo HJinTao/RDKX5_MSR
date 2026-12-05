@@ -1,62 +1,136 @@
-"""实时分析编排管线：连接视频采集、推理后端、画面叠加与健康密码引擎。"""
+"""实时分析编排管线：连接视频采集、推理后端、语音陪伴、画面叠加与健康密码引擎。"""
 
 from __future__ import annotations
 
 import logging
 import threading
 import time
+from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
 
 from src.capture.base import FrameSource
+from src.capture.camera_source import OpenCVFrameSource
 from src.capture.factory import create_frame_source
-from src.common.config import AppConfig
+from src.capture.mock_source import MockFrameSource
+from src.common.config import PROJECT_ROOT, AppConfig
 from src.common.models import ExpressionResult, HealthReport, WellnessSnapshot
 from src.pipeline.face_geometry import LEFT_BROW_5, LEFT_EYE_6, RIGHT_BROW_5, RIGHT_EYE_6
 from src.runtime.base import InferenceBackend
 from src.runtime.factory import create_inference_backend
 from src.runtime.mock_backend import MockInferenceBackend
 from src.wellness.engine import WellnessEngine
+from src.wellness.tts import VoiceCompanion
 
 logger = logging.getLogger(__name__)
 
+SUPPORTED_VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv"}
+
 
 class AnalysisPipeline:
-    """后台采集与推理主循环，向外提供线程安全的视频流帧与健康状态快照。"""
+    """后台采集与推理主循环，支持输入源安全热切换、离线语音陪伴与健康状态快照。"""
 
     def __init__(
         self,
         cfg: AppConfig,
         source: FrameSource | None = None,
         backend: InferenceBackend | None = None,
+        voice_companion: VoiceCompanion | None = None,
     ) -> None:
         self._cfg = cfg
-        self._backend: InferenceBackend = backend or create_inference_backend(cfg.runtime)
-
-        emotion_provider = (
-            self._backend.active_emotion_key
-            if isinstance(self._backend, MockInferenceBackend)
-            else None
+        self._primary_backend: InferenceBackend = backend or create_inference_backend(cfg.runtime)
+        self._mock_backend: MockInferenceBackend = (
+            self._primary_backend
+            if isinstance(self._primary_backend, MockInferenceBackend)
+            else MockInferenceBackend()
         )
+
         self._source: FrameSource = source or create_frame_source(
             cfg.capture,
-            emotion_provider=emotion_provider,
+            emotion_provider=self._mock_backend.active_emotion_key,
         )
-        self._wellness = WellnessEngine(window_seconds=cfg.wellness.window_seconds)
 
+        if isinstance(self._source, MockFrameSource):
+            self._input_mode = "mock"
+            self._active_backend: InferenceBackend = self._mock_backend
+        elif cfg.capture.source_type.lower().strip() == "video":
+            self._input_mode = "video"
+            self._active_backend = self._primary_backend
+        else:
+            self._input_mode = "camera"
+            self._active_backend = self._primary_backend
+
+        self._active_video: str = (
+            Path(cfg.capture.video_path).name
+            if self._input_mode == "video" and cfg.capture.video_path
+            else ""
+        )
+
+        self._wellness = WellnessEngine(window_seconds=cfg.wellness.window_seconds)
+        self._tts = voice_companion or VoiceCompanion(
+            enabled=cfg.wellness.tts_enabled,
+            cooldown_seconds=cfg.wellness.tts_cooldown_seconds,
+        )
+
+        self._io_lock = threading.Lock()
+        self._frame_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
-        self._frame_lock = threading.Lock()
         self._latest_jpeg: bytes | None = None
         self._fps: float = 0.0
         self._running = False
 
+    def _resolve_demo_dir(self) -> Path:
+        raw = Path(self._cfg.capture.demo_video_dir)
+        return raw if raw.is_absolute() else (PROJECT_ROOT / raw)
+
+    def list_demo_videos(self) -> list[str]:
+        """列出本地演示视频包目录下所有可用的视频文件名（按字典序）。"""
+        demo_dir = self._resolve_demo_dir()
+        names: list[str] = []
+        if demo_dir.is_dir():
+            for item in sorted(demo_dir.iterdir()):
+                if item.is_file() and item.suffix.lower() in SUPPORTED_VIDEO_EXTS:
+                    names.append(item.name)
+
+        if self._cfg.capture.video_path:
+            configured = Path(self._cfg.capture.video_path)
+            if configured.is_file() and configured.name not in names:
+                names.insert(0, configured.name)
+        return names
+
+    def _resolve_video_path(self, video_name: str | None) -> tuple[str, Path]:
+        available = self.list_demo_videos()
+        if not available:
+            raise ValueError(
+                "未发现演示视频文件，请先运行 ./scripts/demo_video.sh 录制或放入 data/demo_videos/ 目录。"
+            )
+
+        chosen = (video_name or "").strip() or (
+            self._active_video if self._active_video in available else available[0]
+        )
+        if chosen not in available or "/" in chosen or "\\" in chosen or ".." in chosen:
+            raise ValueError(f"指定的演示视频不存在: {chosen}")
+
+        demo_candidate = self._resolve_demo_dir() / chosen
+        if demo_candidate.is_file():
+            return chosen, demo_candidate
+
+        configured = Path(self._cfg.capture.video_path)
+        if configured.is_file() and configured.name == chosen:
+            return chosen, configured
+
+        raise ValueError(f"无法读取演示视频文件: {chosen}")
+
     def start(self) -> None:
-        """启动后台采集与分析线程。"""
+        """启动后台采集、推理与语音陪伴线程。"""
         if self._running:
             return
-        self._source.open()
+        with self._io_lock:
+            self._source.open()
+        self._tts.start()
         self._stop_event.clear()
         self._running = True
         self._thread = threading.Thread(
@@ -66,45 +140,148 @@ class AnalysisPipeline:
         )
         self._thread.start()
         logger.info(
-            "分析管线已启动 | 视频源=%s | 推理后端=%s",
+            "分析管线已启动 | 模式=%s | 视频源=%s | 推理后端=%s",
+            self._input_mode,
             self._source.source_name,
-            self._backend.backend_name,
+            self._active_backend.backend_name,
         )
 
     def stop(self) -> None:
-        """优雅停止管线并释放摄像头与推理后端句柄。"""
+        """优雅停止管线并释放摄像头、音频与推理后端句柄。"""
         if not self._running:
+            self._tts.stop()
             return
         self._stop_event.set()
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=3.0)
         self._running = False
 
-        try:
-            self._source.close()
-        except Exception as exc:
-            logger.warning("释放视频源时出现异常: %s", exc)
-        try:
-            self._backend.close()
-        except Exception as exc:
-            logger.warning("释放推理后端时出现异常: %s", exc)
+        self._tts.stop()
+        with self._io_lock:
+            try:
+                self._source.close()
+            except Exception as exc:
+                logger.warning("释放视频源时出现异常: %s", exc)
+            try:
+                self._primary_backend.close()
+            except Exception as exc:
+                logger.warning("释放主推理后端时出现异常: %s", exc)
+            if self._mock_backend is not self._primary_backend:
+                try:
+                    self._mock_backend.close()
+                except Exception as exc:
+                    logger.warning("释放模拟推理后端时出现异常: %s", exc)
         logger.info("分析管线已安全关闭并释放硬件资源。")
+
+    def switch_input_mode(self, mode: str, video_name: str | None = None) -> dict[str, Any]:
+        """运行时安全切换输入源（camera: 实景镜头 | video: 演示视频 | mock: 模拟场景）。"""
+        normalized = mode.strip().lower()
+        if normalized not in {"camera", "video", "mock"}:
+            raise ValueError(f"不支持的输入模式: {mode}")
+
+        new_source: FrameSource
+        new_backend: InferenceBackend
+        chosen_video = ""
+
+        if normalized == "mock":
+            new_source = MockFrameSource(
+                width=self._cfg.capture.width,
+                height=self._cfg.capture.height,
+                fps=self._cfg.capture.fps,
+                emotion_provider=self._mock_backend.active_emotion_key,
+            )
+            new_backend = self._mock_backend
+        elif normalized == "video":
+            chosen_video, video_path = self._resolve_video_path(video_name)
+            new_source = OpenCVFrameSource(
+                source_type="video",
+                video_path=str(video_path),
+                width=self._cfg.capture.width,
+                height=self._cfg.capture.height,
+                fps=self._cfg.capture.fps,
+            )
+            new_backend = self._primary_backend
+        else:
+            cam_cfg = self._cfg.capture
+            probe_type = (
+                cam_cfg.source_type if cam_cfg.source_type in {"auto", "mipi", "usb"} else "auto"
+            )
+            from dataclasses import replace
+
+            new_source = create_frame_source(
+                replace(cam_cfg, source_type=probe_type),
+                emotion_provider=self._mock_backend.active_emotion_key,
+            )
+            if isinstance(new_source, MockFrameSource):
+                normalized = "mock"
+                new_backend = self._mock_backend
+            else:
+                new_backend = self._primary_backend
+
+        with self._io_lock:
+            old_source = self._source
+            if old_source is not new_source:
+                try:
+                    old_source.close()
+                except Exception as exc:
+                    logger.warning("关闭旧视频源异常: %s", exc)
+            try:
+                new_source.open()
+            except Exception:
+                # 若新源打开失败，尽力恢复模拟源保证管线不断流
+                fallback = MockFrameSource(
+                    width=self._cfg.capture.width,
+                    height=self._cfg.capture.height,
+                    fps=self._cfg.capture.fps,
+                    emotion_provider=self._mock_backend.active_emotion_key,
+                )
+                fallback.open()
+                self._source = fallback
+                self._active_backend = self._mock_backend
+                self._input_mode = "mock"
+                self._active_video = ""
+                raise
+
+            self._source = new_source
+            self._active_backend = new_backend
+            self._input_mode = normalized
+            self._active_video = chosen_video
+            self._active_backend.reset_calibration()
+            self._wellness.reset_window()
+
+        logger.info(
+            "已切换输入源 | 模式=%s | 视频源=%s | 推理后端=%s",
+            self._input_mode,
+            self._source.source_name,
+            self._active_backend.backend_name,
+        )
+        return {
+            "input_mode": self._input_mode,
+            "source_name": self._source.source_name,
+            "backend_name": self._active_backend.backend_name,
+            "active_video": self._active_video,
+            "available_videos": self.list_demo_videos(),
+        }
 
     def _run_loop(self) -> None:
         target_fps = max(5, min(self._cfg.capture.fps, 25))
         frame_interval = 1.0 / target_fps
         ema_fps = float(target_fps)
         last_tick = time.perf_counter()
+        last_tts_check = 0.0
 
         while not self._stop_event.is_set():
             loop_start = time.perf_counter()
-            ok, frame = self._source.read()
+            with self._io_lock:
+                ok, frame = self._source.read()
+                active_backend = self._active_backend
+
             if not ok or frame is None:
                 logger.warning("读取视频帧失败，等待 0.3 秒后重试...")
                 self._stop_event.wait(0.3)
                 continue
 
-            result = self._backend.infer(frame)
+            result = active_backend.infer(frame)
             self._wellness.update(result)
 
             now = time.perf_counter()
@@ -112,6 +289,15 @@ class AnalysisPipeline:
             last_tick = now
             ema_fps = ema_fps * 0.85 + (1.0 / dt) * 0.15
             self._fps = ema_fps
+
+            if now - last_tts_check >= 0.5:
+                last_tts_check = now
+                snap = self.get_snapshot()
+                self._tts.observe(
+                    face_detected=snap.face_detected,
+                    sample_count=snap.sample_count,
+                    advice=snap.advice,
+                )
 
             annotated = self._draw_overlay(frame, result, ema_fps)
             encode_ok, buf = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
@@ -192,26 +378,53 @@ class AnalysisPipeline:
 
     def get_snapshot(self) -> WellnessSnapshot:
         """获取最新实时健康状态快照。"""
+        tts_enabled, tts_backend, voice_event_id, voice_event_text = self._tts.get_voice_state()
         return self._wellness.build_snapshot(
             fps=self._fps,
             source_name=self._source.source_name,
-            backend_name=self._backend.backend_name,
-            scenario=self._backend.get_scenario(),
+            backend_name=self._active_backend.backend_name,
+            scenario=self._active_backend.get_scenario(),
+            input_mode=self._input_mode,
+            available_videos=self.list_demo_videos(),
+            active_video=self._active_video,
+            tts_enabled=tts_enabled,
+            tts_backend=tts_backend,
+            voice_event_id=voice_event_id,
+            voice_event_text=voice_event_text,
         )
 
     def generate_report(self) -> HealthReport:
-        """生成本次检测的离线健康小结报告。"""
-        return self._wellness.generate_report()
+        """生成本次检测的健康小结报告（按配置使用本地离线规则或脱敏大模型润色）。"""
+        return self._wellness.generate_report(wellness_cfg=self._cfg.wellness)
 
     def set_demo_scenario(self, scenario: str) -> str:
-        """切换模拟演示场景（仅 Mock 后端有效）。"""
-        self._backend.set_scenario(scenario)
+        """切换模拟演示场景（仅模拟后端有效）。"""
+        self._active_backend.set_scenario(scenario)
         logger.info("切换演示场景为: %s", scenario)
-        return self._backend.get_scenario()
+        return self._active_backend.get_scenario()
+
+    def set_tts_enabled(self, enabled: bool) -> dict[str, Any]:
+        """切换自动语音陪伴开关。"""
+        state = self._tts.set_enabled(enabled)
+        return {
+            "tts_enabled": state,
+            "tts_backend": self._tts.backend_name,
+        }
+
+    def speak_advice_now(self, custom_text: str | None = None) -> dict[str, Any]:
+        """手动立即播报当前养生语音提醒。"""
+        snap = self.get_snapshot()
+        text = (custom_text or "").strip() or snap.advice.voice_text
+        event_id = self._tts.speak_now(text)
+        return {
+            "voice_event_id": event_id,
+            "voice_text": text,
+            "tts_backend": self._tts.backend_name,
+        }
 
     def recalibrate_baseline(self) -> None:
         """重新触发个人自然静息基线校准（真实推理模式下生效）。"""
-        self._backend.reset_calibration()
+        self._active_backend.reset_calibration()
         self._wellness.clear_micro_events()
         logger.info("已触发个人静息基线重新校准。")
 

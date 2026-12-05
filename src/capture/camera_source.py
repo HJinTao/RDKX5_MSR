@@ -69,6 +69,13 @@ class OpenCVFrameSource(FrameSource):
             ok, frame = self._cap.read()
         if not ok or frame is None:
             return False, None
+        if (
+            self._source_type == "video"
+            and self._width > 0
+            and self._height > 0
+            and (frame.shape[1] != self._width or frame.shape[0] != self._height)
+        ):
+            frame = cv2.resize(frame, (self._width, self._height), interpolation=cv2.INTER_AREA)
         return True, frame
 
     def close(self) -> None:

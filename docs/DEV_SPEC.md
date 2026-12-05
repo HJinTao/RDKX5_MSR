@@ -34,17 +34,20 @@ rdkx5_project/
 │   └── src/                    # components / hooks / types / index.css
 ├── models/README.md            # ONNX 与 BPU .bin 模型校验登记表（权重不入库）
 ├── scripts/
-│   ├── sync.sh                 # Mac -> RDK X5 单向同步（智能检测并自动打包前端）
-│   └── rdk_ctl.sh              # 远程启停与查看板端服务状态（start / stop / status）
+│   ├── sync.sh                 # Mac -> RDK X5 单向同步（自动打包前端，支持 --with-models / --with-demos）
+│   ├── rdk_ctl.sh              # 远程启停与开机自启管理（start / stop / restart / status / enable-autostart）
+│   ├── demo_video.sh           # 多表情测试视频演示包录制与校验快捷入口
+│   ├── record_demo_video.py    # 5 阶段引导录制与离线抽检实现
+│   └── systemd/                # 板端 systemd 开机自启单元模板
 ├── src/                        # 板端 Python 源码（同步到 RDK X5）
 │   ├── main.py                 # 统一启动入口
 │   ├── common/                 # 配置加载、日志轮转、共享数据结构
 │   ├── capture/                # 视频采集（MIPI / USB / 本地视频 / Mock）
 │   ├── runtime/                # 推理后端（cascade_backend / bpu / onnx / mock）
-│   ├── pipeline/               # 106 关键点几何特征、时序微表情引擎与主循环编排
-│   ├── wellness/               # 健康评分引擎与离线养生规则库
+│   ├── pipeline/               # 106 关键点几何特征、时序微表情引擎与热切换编排
+│   ├── wellness/               # 健康评分、离线规则库、本地 TTS 语音与脱敏大模型润色
 │   └── web/                    # FastAPI 服务（静态产物 dist/ 自动构建，不入 Git）
-├── tests/                      # Mac 无板卡单元测试（stage1 + stage2）
+├── tests/                      # Mac 无板卡单元测试（stage1 + stage2 + stage3）
 └── training/bpu_convert/       # ThinkPad Ubuntu OpenExplorer BPU 量化转换工具包
 ```
 
@@ -67,11 +70,13 @@ cd frontend && npm run dev
 
 # 3. 常规同步（若 frontend 源码有改动或 dist 缺失，会自动在 Mac 打包前端再推板）
 ./scripts/sync.sh
-#    可用附加参数：--with-models（连同模型同步）| --skip-web（跳过前端打包）
+#    可用附加参数：--with-models（连同模型同步）| --with-demos（同步演示视频包）| --skip-web
 
-# 4. 远程重启与状态检查
-./scripts/rdk_ctl.sh stop && ./scripts/rdk_ctl.sh start
+# 4. 远程重启、状态检查与开机自启
+./scripts/rdk_ctl.sh restart
 ./scripts/rdk_ctl.sh status
+./scripts/rdk_ctl.sh enable-autostart   # 可选：开启通电开机自动启动
+./scripts/rdk_ctl.sh disable-autostart  # 可选：关闭开机自动启动
 ```
 
 ### 3.2 板端首次 Python 环境初始化
@@ -82,6 +87,9 @@ python3 -m venv --system-site-packages .venv
 source .venv/bin/activate
 http_proxy=http://127.0.0.1:7891 https_proxy=http://127.0.0.1:7891 \
   pip install -r requirements.txt
+
+# [可选] 若给板子接了 USB 小音箱/HDMI 带喇叭屏幕，安装离线中文语音合成引擎：
+sudo apt update && sudo apt install -y espeak-ng alsa-utils
 ```
 
 ---

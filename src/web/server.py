@@ -1,4 +1,4 @@
-"""板端本地 Web 服务：提供实时视频流、健康状态接口与离线可视化看板。"""
+"""板端本地 Web 服务：提供实时视频流、健康状态接口、输入源切换、语音控制与离线可视化看板。"""
 
 from __future__ import annotations
 
@@ -28,6 +28,25 @@ class ScenarioRequest(BaseModel):
     scenario: str
 
 
+class SourceSwitchRequest(BaseModel):
+    """视频输入源切换请求体（camera | video | mock）。"""
+
+    mode: str
+    video_name: str | None = None
+
+
+class TtsToggleRequest(BaseModel):
+    """语音陪伴开关请求体。"""
+
+    enabled: bool
+
+
+class TtsSpeakRequest(BaseModel):
+    """手动立即语音播报请求体。"""
+
+    text: str | None = None
+
+
 def create_app(cfg: AppConfig, pipeline: AnalysisPipeline | None = None) -> FastAPI:
     """创建并装配 FastAPI 看板应用。"""
     owned_pipeline = pipeline is None
@@ -43,7 +62,7 @@ def create_app(cfg: AppConfig, pipeline: AnalysisPipeline | None = None) -> Fast
             if owned_pipeline:
                 active_pipeline.stop()
 
-    app = FastAPI(title=cfg.name, version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title=cfg.name, version="0.3.0", lifespan=lifespan)
     if (DIST_DIR / "assets").is_dir():
         app.mount("/assets", StaticFiles(directory=str(DIST_DIR / "assets")), name="assets")
     if (DIST_DIR / "fonts").is_dir():
@@ -70,9 +89,13 @@ def create_app(cfg: AppConfig, pipeline: AnalysisPipeline | None = None) -> Fast
         return {
             "status": "ok",
             "app_name": cfg.name,
+            "version": "0.3.0",
             "running": active_pipeline.is_running,
+            "input_mode": snap.input_mode,
             "source": snap.source_name,
             "backend": snap.backend_name,
+            "tts_enabled": snap.tts_enabled,
+            "llm_enabled": cfg.wellness.llm_enabled,
             "privacy_mode": snap.privacy_mode,
         }
 
@@ -82,7 +105,21 @@ def create_app(cfg: AppConfig, pipeline: AnalysisPipeline | None = None) -> Fast
 
     @app.post("/api/report")
     async def api_report() -> dict[str, Any]:
-        return active_pipeline.generate_report().to_dict()
+        report = await asyncio.to_thread(active_pipeline.generate_report)
+        return report.to_dict()
+
+    @app.post("/api/source")
+    async def api_switch_source(payload: SourceSwitchRequest) -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(
+                active_pipeline.switch_input_mode,
+                payload.mode,
+                payload.video_name,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"切换输入源失败: {exc}") from exc
 
     @app.post("/api/demo/scenario")
     async def api_demo_scenario(payload: ScenarioRequest) -> dict[str, str]:
@@ -91,6 +128,15 @@ def create_app(cfg: AppConfig, pipeline: AnalysisPipeline | None = None) -> Fast
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"scenario": current}
+
+    @app.post("/api/tts")
+    async def api_tts_toggle(payload: TtsToggleRequest) -> dict[str, Any]:
+        return active_pipeline.set_tts_enabled(payload.enabled)
+
+    @app.post("/api/tts/speak")
+    async def api_tts_speak(payload: TtsSpeakRequest | None = None) -> dict[str, Any]:
+        custom_text = payload.text if payload is not None else None
+        return active_pipeline.speak_advice_now(custom_text)
 
     @app.post("/api/recalibrate")
     async def api_recalibrate() -> dict[str, str]:
