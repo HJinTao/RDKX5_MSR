@@ -54,6 +54,8 @@ RSYNC_ARGS=(
   --exclude="data/"
   --exclude="datasets/"
   --exclude="training/"
+  --exclude="frontend/"
+  --exclude=".impeccable/"
 )
 
 if [[ "$WITH_MODELS" == false ]]; then

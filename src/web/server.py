@@ -19,6 +19,7 @@ from src.pipeline.engine import AnalysisPipeline
 
 logger = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+DIST_DIR = STATIC_DIR / "dist"
 
 
 class ScenarioRequest(BaseModel):
@@ -42,13 +43,20 @@ def create_app(cfg: AppConfig, pipeline: AnalysisPipeline | None = None) -> Fast
             if owned_pipeline:
                 active_pipeline.stop()
 
-    app = FastAPI(title=cfg.name, version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title=cfg.name, version="0.2.0", lifespan=lifespan)
+    if (DIST_DIR / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=str(DIST_DIR / "assets")), name="assets")
+    if (DIST_DIR / "fonts").is_dir():
+        app.mount("/fonts", StaticFiles(directory=str(DIST_DIR / "fonts")), name="fonts")
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     app.state.pipeline = active_pipeline
     app.state.config = cfg
 
     @app.get("/", include_in_schema=False)
     async def index() -> FileResponse:
+        modern_index = DIST_DIR / "index.html"
+        if modern_index.is_file():
+            return FileResponse(modern_index)
         return FileResponse(STATIC_DIR / "index.html")
 
     @app.get("/api/health")

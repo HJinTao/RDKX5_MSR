@@ -45,3 +45,7 @@ Thumbs.db
 .idea/
 *.swp
 *.tmp
+
+# 现代 Web 前端依赖（仅在 Mac 本地开发打包，产物输出至 src/web/static/dist/）
+frontend/node_modules/
+.impeccable/
