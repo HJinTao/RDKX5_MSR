@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# 一键单向同步 Mac 本地代码与配置到 RDK X5（sunrise@rdk）
+# 一键单向同步 Mac 本地代码、前端静态产物与配置到 RDK X5（sunrise@rdk）
 # 用法：
-#   ./scripts/sync.sh               # 常规同步（跳过大体积模型权重、日志、训练目录）
-#   ./scripts/sync.sh --dry-run     # 预演模式（只打印变更，不实际写入板子）
+#   ./scripts/sync.sh               # 常规同步（检测前端变更自动打包，跳过模型权重）
+#   ./scripts/sync.sh --dry-run     # 预演模式（只打印变更，不打包也不写入板子）
 #   ./scripts/sync.sh --with-models # 连同 models/ 下的模型权重一起同步
+#   ./scripts/sync.sh --skip-web    # 跳过前端自动检测与打包
 
 set -euo pipefail
 
@@ -15,6 +16,7 @@ REMOTE_DIR="${RDK_REMOTE_DIR:-~/rdkx5_project}"
 
 DRY_RUN=false
 WITH_MODELS=false
+SKIP_WEB=false
 
 for arg in "$@"; do
   case "$arg" in
@@ -24,17 +26,48 @@ for arg in "$@"; do
     --with-models)
       WITH_MODELS=true
       ;;
+    --skip-web)
+      SKIP_WEB=true
+      ;;
     -h|--help)
-      sed -n '2,6p' "$0"
+      sed -n '2,7p' "$0"
       exit 0
       ;;
     *)
       echo "未知参数: $arg" >&2
-      echo "可用参数: --dry-run | --with-models | --help" >&2
+      echo "可用参数: --dry-run | --with-models | --skip-web | --help" >&2
       exit 1
       ;;
   esac
 done
+
+# 智能前端打包：dist 缺失或 frontend 源码比 dist 新时自动在 Mac 打包
+ensure_frontend_dist() {
+  local dist_index="${PROJECT_ROOT}/src/web/static/dist/index.html"
+  local fe_dir="${PROJECT_ROOT}/frontend"
+  if [[ ! -d "${fe_dir}" ]]; then
+    return 0
+  fi
+
+  local need_build=false
+  if [[ ! -f "${dist_index}" ]]; then
+    need_build=true
+  elif find "${fe_dir}/src" "${fe_dir}/public" "${fe_dir}/index.html" "${fe_dir}/package.json" "${fe_dir}/vite.config.ts" \
+       -type f -newer "${dist_index}" 2>/dev/null | grep -q .; then
+    need_build=true
+  fi
+
+  if [[ "${need_build}" == true ]]; then
+    echo "[前端打包] 检测到前端源码更新或产物缺失，正在 Mac 本地执行 npm run build..."
+    (cd "${fe_dir}" && npm run build)
+  else
+    echo "[前端打包] 前端静态产物已是最新，跳过打包。"
+  fi
+}
+
+if [[ "${DRY_RUN}" == false && "${SKIP_WEB}" == false ]]; then
+  ensure_frontend_dist
+fi
 
 RSYNC_ARGS=(
   -avz

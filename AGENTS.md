@@ -1,76 +1,55 @@
 # AGENTS.md — AI 开发执行规范
 
-本项目由 **用户担任产品负责人与演示验收官**，由 **AI 担任主开发工程师** 负责编码、部署脚本编写、板端联调与维护。所有参与本仓库开发的 AI 必须严格遵守本文件约束。
-
-详细架构与规范见 [docs/DEV_SPEC.md](docs/DEV_SPEC.md)，产品功能与里程碑见 [docs/PRD.md](docs/PRD.md)。
+本项目由 **用户担任产品负责人与验收官**，由 **AI 担任主开发工程师**。所有参与开发的 AI 必须严格遵守本规范。工程细节见 [docs/DEV_SPEC.md](docs/DEV_SPEC.md)，产品路线见 [docs/PRD.md](docs/PRD.md)。
 
 ---
 
-## 1. 人机协作与沟通原则
+## 1. 协作与沟通原则
 
-- **大白话沟通**：用户是嵌入式新手，汇报进展、解释方案或需要用户配合操作硬件时，**禁止堆砌工程术语**，用通俗语言说明「做了什么、怎么看效果、需要你插哪根线/点哪里」。
-- **主动兜底**：技术细节（目录拆分、库选型、日志、异常处理、板端命令）默认由 AI 按最佳实践自主决策，只有涉及产品方向、界面效果、硬件接入或花钱/联网（如 API Key）时才向用户确认。
-- **阶段验收导向**：每完成一个里程碑，必须给出明确的验收步骤（如打开哪个网址看画面、观察什么指标）。
-
----
-
-## 2. 核心开发铁律（红线）
-
-1. **Mac 是唯一代码真源**：
-   - 所有源码修改、Git 提交只在 Mac 本地 `/Users/rye/rdkx5_project` 进行。
-   - **严禁直接在 RDK X5 板端手工修改 `src/` 业务代码**（下次同步会被覆盖）。所有改动必须先改本地，再通过 `scripts/sync.sh` 推送到 `sunrise@rdk`。
-2. **隐私与安全红线**：
-   - **人脸原始图像/视频绝不上传云端**。若启用联网大模型润色养生报告，只允许发送脱敏后的结构化文字标签与统计指标（如情绪占比、疲劳等级）。
-   - **严禁将 API Key、密码、Token 写入代码或提交到 Git**。敏感配置一律放在 `.env`（已被 `.gitignore` 忽略），仓库只保留 `.env.example`。
-3. **大文件禁入 Git**：
-   - 严禁提交模型权重（`.bin`、`.onnx`、`.pt`、`.pth`）、数据集、测试视频和运行日志到 Git。模型文件放 `models/`，仅在仓库中记录 `models/README.md` 清单。
-4. **RDK X5 硬件与环境保护**：
-   - 严禁污染板端系统 Python 全局环境。板端依赖必须安装在虚拟环境 `.venv` 中，且创建时**必须带 `--system-site-packages`**（以继承地瓜官方预装的 `hobot_dnn`/`hobot_vio`）。
-   - 板端装包需联网时，利用已配置的 SSH 反向代理：`http_proxy=http://127.0.0.1:7891 https_proxy=http://127.0.0.1:7891`。
-   - **保护 SD 卡**：日志必须开启大小轮转（单文件上限 ≤ 5MB，最多保留 3 份）；严禁默认把视频帧持续写入磁盘。
-   - 所有摄像头、音频、BPU 句柄必须支持优雅释放（`try/finally` + `SIGINT`/`SIGTERM` 处理）。
-5. **断网兜底**：
-   - 所有核心演示功能（采集、推理、健康评分、本地养生建议、语音播报、网页看板）必须支持 **100% 离线运行**。联网大模型仅为可选增强项，超时或断网必须自动无感降级到本地规则库，绝不能阻塞主循环或导致程序崩溃。
+- **大白话汇报**：用户是嵌入式新手，汇报进展、解释方案或需要硬件配合时禁止堆砌术语，说清「做了什么、怎么看效果、需要点哪里/插哪根线」。
+- **主动兜底**：工程实现细节默认自主决策；涉及产品方向、界面视觉、硬件接入或联网/付费（API Key）时先与用户确认。
+- **验收导向**：每完成一个阶段必须给出明确验收步骤。
 
 ---
 
-## 3. 代码与架构约束
+## 2. 核心红线（不可违背）
 
-- **语言与框架**：Python 为主，独立应用（不引入 ROS2 / TogetheROS 复杂度）。
-- **严格分层**（具体定义见 `docs/DEV_SPEC.md`）：
-  - `src/capture/`：视频源抽象（MIPI / USB 摄像头 / 本地测试视频 / 模拟帧）
-  - `src/runtime/`：推理后端抽象（RDK X5 `hobot_dnn` BPU / Mac 本地 CPU Mock 或 ONNX）
-  - `src/pipeline/`：人脸检测、微表情/情绪/疲劳分析、时序平滑与算法编排（保持可插拔）
-  - `src/wellness/`：健康指数计算、离线养生规则库、可选大模型润色、本地语音播报（TTS）
-  - `src/web/`：板端本地网页看板服务（一套 Web UI 同时服务 HDMI 全屏与 Mac/手机远程访问）
-  - `src/common/`：配置加载、日志初始化、数据结构定义
-- **Mac 无板卡可跑**：必须保留视频文件/模拟输入与 Mock/CPU 推理后端，确保板子未开机时也能在 Mac 本机完整运行测试和预览网页看板。
-- **配置驱动**：摄像头编号、分辨率、模型路径、Web 端口、阈值与规则路径统一从 `configs/default.yaml` 读取，禁止散落硬编码魔法数字。
-- **代码风格**：提交或同步前运行 `ruff check .` 与 `ruff format --check .`（配置见 `ruff.toml`）。函数命名清晰，跨模块公共接口补齐类型注解与简明中文 docstring。
-
----
-
-## 4. 常用开发命令
-
-```bash
-# 代码风格检查与自动格式化（Mac 本地）
-ruff check .
-ruff format .
-
-# 同步代码到 RDK X5（预演 / 正式同步 / 含模型同步）
-./scripts/sync.sh --dry-run
-./scripts/sync.sh
-./scripts/sync.sh --with-models
-
-# 远程登录板子查看状态
-ssh rdk
-```
+1. **Mac 是唯一代码真源**：所有代码编辑与 Git 提交只在 Mac `/Users/rye/rdkx5_project` 进行，**严禁在 RDK X5 上手工改 `src/`**，统一通过 `./scripts/sync.sh` 单向覆盖同步。
+2. **隐私与密钥红线**：
+   - **人脸原始图像/视频绝不上传云端**；可选大模型仅允许发送脱敏统计文字。
+   - **严禁提交密钥/密码/Token**，一律放 `.env`（仓库仅留 `.env.example`）。
+3. **纯源码 Git 仓库**：
+   - 严禁提交模型权重（`.bin`/`.onnx`/`.pt`）、视频、日志、`node_modules/`、`*.tsbuildinfo` 及前端编译产物 `src/web/static/dist/`。
+   - 模型清单统一登记在 [models/README.md](models/README.md)。
+4. **RDK X5 硬件与存储保护**：
+   - 板端依赖装在 `.venv` 且创建时**必须带 `--system-site-packages`**（继承 `hobot_dnn`/`hobot_vio`）；严禁污染板端系统 Python。
+   - 日志强制轮转（单文件 ≤ 5MB，最多 3 份）；严禁默认把视频帧落盘。
+   - 摄像头、BPU、音频与 Web 服务必须支持 `SIGINT`/`SIGTERM` 优雅释放。
+5. **100% 离线兜底**：核心采集、BPU 推理、微表情健康评分、离线养生规则库与本地看板必须完全离线可用；联网增强超时（≤ 8s）或断网必须自动无感回退，绝不阻塞主循环。
 
 ---
 
-## 5. Git 提交规范（单人极简模式）
+## 3. 架构分层与代码规范
 
-- 默认在 `main` 分支开发；做高风险算法实验时可开临时分支 `exp/<name>`，验证通过后再合并。
-- 提交信息使用清晰前缀（中文描述即可）：
-  - `feat: 新增...` / `fix: 修复...` / `docs: 更新...` / `refactor: 重构...` / `chore: 配置或脚本调整`
-- 每次提交前确认 `git status` 不含大文件、临时日志或 `.env`。
+- **后端分层（Python 3.10+，独立应用，不引入 ROS2）**：
+  - `src/capture/` 视频源（MIPI / USB / 视频 / Mock）
+  - `src/runtime/` 推理后端（RDK X5 BPU / Mac ONNX / Mock，共用级联解码）
+  - `src/pipeline/` 几何生理特征、时序微表情捕获与主循环编排
+  - `src/wellness/` 健康评分、离线养生规则库、可选大模型与语音播报
+  - `src/web/` FastAPI 服务（托管 `src/web/static/dist/`、WebSocket 状态流与 MJPEG）
+  - `src/common/` 配置加载、日志轮转与共享数据模型
+- **前端（`frontend/`，React 19 + TypeScript + Vite + Tailwind CSS v4）**：仅在 Mac 开发打包，`./scripts/sync.sh` 自动检测变更打包为 `src/web/static/dist/` 同步上板，**板端不装 Node.js**。
+- **配置驱动与无板可跑**：所有参数收归 `configs/default.yaml`；保留 Mock/ONNX 后端确保 Mac 无板卡可完整跑通与单测。
+- **提交前必跑检查**：
+  ```bash
+  .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/pytest -q
+  # 若改动了 frontend/：
+  cd frontend && npm run build
+  ```
+
+---
+
+## 4. Git 提交规范
+
+- 默认在 `main` 小步提交；高风险实验开 `exp/<name>` 验证后合并。
+- 前缀：`feat:` / `fix:` / `docs:` / `refactor:` / `chore:`（中文简明描述），提交前核对 `git status` 无大文件、构建缓存或 `.env`。

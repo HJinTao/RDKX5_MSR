@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -48,16 +48,21 @@ def create_app(cfg: AppConfig, pipeline: AnalysisPipeline | None = None) -> Fast
         app.mount("/assets", StaticFiles(directory=str(DIST_DIR / "assets")), name="assets")
     if (DIST_DIR / "fonts").is_dir():
         app.mount("/fonts", StaticFiles(directory=str(DIST_DIR / "fonts")), name="fonts")
-    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     app.state.pipeline = active_pipeline
     app.state.config = cfg
 
     @app.get("/", include_in_schema=False)
-    async def index() -> FileResponse:
+    async def index() -> Response:
         modern_index = DIST_DIR / "index.html"
         if modern_index.is_file():
             return FileResponse(modern_index)
-        return FileResponse(STATIC_DIR / "index.html")
+        return HTMLResponse(
+            "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'/>"
+            "<title>微表情里的健康密码</title></head><body style='font-family:sans-serif;padding:40px;'>"
+            "<h1>微表情里的健康密码</h1>"
+            "<p>前端静态资源尚未打包，请在 Mac 仓库根目录执行 <code>cd frontend &amp;&amp; npm run build</code> 后刷新页面。</p>"
+            "</body></html>"
+        )
 
     @app.get("/api/health")
     async def api_health() -> dict[str, Any]:
