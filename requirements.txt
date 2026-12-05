@@ -1,0 +1,7 @@
+# 板端与通用运行依赖
+# 说明：RDK X5 已预装 numpy、OpenCV (cv2) 与 hobot_dnn，通过 venv --system-site-packages 直接继承，
+# 避免在 ARM 板端重复下载或编译大体积视觉库。
+pyyaml>=6.0
+python-dotenv>=1.0
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0

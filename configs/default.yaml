@@ -1,0 +1,41 @@
+# 默认项目配置（如需本机临时覆盖，可新建 configs/local.yaml，不提交 Git）
+
+app:
+  name: "RDK X5 智能养生：微表情里的健康密码"
+  demo_mode: false
+
+capture:
+  # 可选值: auto | mipi | usb | video | mock（auto 优先探测 RDK X5 MIPI -> USB -> 自动回退模拟画面）
+  source_type: "auto"
+  # MIPI 槽位：-1 自动探测 CAM0/CAM2；0=CAM0；1=CAM2（USB 摄像头则填 0/1）
+  device_id: -1
+  video_path: ""
+  width: 640
+  height: 480
+  fps: 30
+
+runtime:
+  # 可选值: mock | onnx | bpu
+  backend: "mock"
+  model_dir: "models"
+
+wellness:
+  # 健康状态统计窗口（秒）
+  window_seconds: 60
+  # 语音播报提醒（冷却时间避免频繁打扰）
+  tts_enabled: false
+  tts_cooldown_seconds: 120
+  # 联网大模型润色（默认关闭；即使开启，断网或超时也自动回退离线规则库）
+  llm_enabled: false
+  llm_timeout_seconds: 8
+
+web:
+  host: "0.0.0.0"
+  port: 8000
+
+logging:
+  level: "INFO"
+  dir: "logs"
+  # 严格限制单文件与总份数，保护 RDK X5 SD 卡
+  max_bytes: 5242880
+  backup_count: 3
