@@ -62,9 +62,9 @@ rdkx5_project/
 ## 3. Mac ↔ RDK X5 开发与部署工作流
 
 ### 3.1 连接前提
-本地 `~/.ssh/config` 已配置主机别名 `rdk`：
-- 地址：`sunrise@192.168.1.10`
-- 已配置 `RemoteForward 127.0.0.1:7891 127.0.0.1:7890`（登录板子后，板子可通过 `127.0.0.1:7891` 借用 Mac 的网络代理下载依赖）。
+本地 `~/.ssh/config` 已配置两台局域网主机别名：
+- **`rdk`（RDK X5 开发板）**：`sunrise@192.168.1.10`，已配置 `RemoteForward 127.0.0.1:7891 127.0.0.1:7890`（登录板子后可通过 `127.0.0.1:7891` 借用 Mac 代理下载依赖）。
+- **`thinkpad`（Ubuntu x86_64 转换机）**：`xxfake@192.168.1.179`（8 核 i7 / 16G 内存），已安装 Docker，专门用于运行地瓜官方 OpenExplorer 容器将 `.onnx` 模型量化编译为 RDK X5 专用 `.bin`（`bayes-e`）模型。
 
 ### 3.2 单向同步铁律
 - **唯一真源在 Mac**：写代码、改配置、提交 Git 全部在 Mac 的 `/Users/rye/rdkx5_project` 完成。

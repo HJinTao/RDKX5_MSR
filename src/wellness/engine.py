@@ -12,6 +12,8 @@ from src.common.models import (
     EMOTION_LABELS_CN,
     ExpressionResult,
     HealthReport,
+    MicroExpressionEvent,
+    PhysioMetrics,
     TimelinePoint,
     WellnessSnapshot,
 )
@@ -27,29 +29,46 @@ class WellnessEngine:
         self._window_seconds = max(10, window_seconds)
         self._samples: deque[ExpressionResult] = deque(maxlen=1800)
         self._timeline: deque[TimelinePoint] = deque(maxlen=MAX_TIMELINE_POINTS)
+        self._micro_events: deque[MicroExpressionEvent] = deque(maxlen=12)
+        self._latest_result: ExpressionResult | None = None
+        self._latest_physio: PhysioMetrics = PhysioMetrics()
         self._last_timeline_ts: float = 0.0
         self._lock = threading.Lock()
         self._start_ts = time.time()
 
+    def clear_micro_events(self) -> None:
+        """清空近期微表情事件缓存（重新校准基线时调用）。"""
+        with self._lock:
+            self._micro_events.clear()
+
     def update(self, result: ExpressionResult) -> None:
         """写入一帧新的微表情分析结果，并按需追加趋势图采样点。"""
         with self._lock:
-            self._samples.append(result)
-            self._prune_expired_locked(result.timestamp)
+            self._latest_result = result
+            if result.physio is not None:
+                self._latest_physio = result.physio
+            if result.micro_event is not None:
+                self._micro_events.append(result.micro_event)
 
-            if result.timestamp - self._last_timeline_ts >= 1.5:
-                wellness, stress, fatigue, dominant = self._compute_metrics_locked()
-                self._timeline.append(
-                    TimelinePoint(
-                        timestamp=result.timestamp,
-                        time_label=datetime.fromtimestamp(result.timestamp).strftime("%H:%M:%S"),
-                        wellness_score=wellness,
-                        stress_score=stress,
-                        fatigue_score=fatigue,
-                        emotion=dominant,
+            if result.face_detected:
+                self._samples.append(result)
+                self._prune_expired_locked(result.timestamp)
+
+                if result.timestamp - self._last_timeline_ts >= 1.5:
+                    wellness, stress, fatigue, dominant = self._compute_metrics_locked()
+                    self._timeline.append(
+                        TimelinePoint(
+                            timestamp=result.timestamp,
+                            time_label=datetime.fromtimestamp(result.timestamp).strftime(
+                                "%H:%M:%S"
+                            ),
+                            wellness_score=wellness,
+                            stress_score=stress,
+                            fatigue_score=fatigue,
+                            emotion=dominant,
+                        )
                     )
-                )
-                self._last_timeline_ts = result.timestamp
+                    self._last_timeline_ts = result.timestamp
 
     def _prune_expired_locked(self, now_ts: float) -> None:
         cutoff = now_ts - self._window_seconds
@@ -134,7 +153,7 @@ class WellnessEngine:
         with self._lock:
             now_ts = time.time()
             self._prune_expired_locked(now_ts)
-            latest = self._samples[-1] if self._samples else None
+            latest = self._latest_result or (self._samples[-1] if self._samples else None)
             wellness, stress, fatigue, dominant = self._compute_metrics_locked()
             dist = self._compute_distribution_locked()
             micro_tag = latest.micro_expression_tag if latest else "等待人脸入镜"
@@ -142,6 +161,8 @@ class WellnessEngine:
             infer_ms = latest.inference_ms if latest else 0.0
             timeline = list(self._timeline)
             sample_count = len(self._samples)
+            physio = self._latest_physio
+            recent_events = list(reversed(self._micro_events))[:6]
 
         advice = evaluate_offline_advice(
             wellness_score=wellness,
@@ -171,6 +192,10 @@ class WellnessEngine:
             source_name=source_name,
             backend_name=backend_name,
             scenario=scenario,
+            physio=physio,
+            recent_micro_events=recent_events,
+            calibrated=physio.calibrated,
+            calibration_progress=physio.calibration_progress,
         )
 
     def generate_report(self) -> HealthReport:
@@ -183,6 +208,7 @@ class WellnessEngine:
             sample_count = len(self._samples)
             duration = max(1, int(now_ts - self._start_ts))
             micro_tag = self._samples[-1].micro_expression_tag if self._samples else "平稳自然"
+            physio = self._latest_physio
 
         advice = evaluate_offline_advice(
             wellness_score=wellness,
@@ -202,6 +228,12 @@ class WellnessEngine:
             f"情绪压力指数 {stress}/100，疲劳度指数 {fatigue}/100（{self._fatigue_level_label(fatigue)}）。",
             f"近期典型微表情信号：「{micro_tag}」——{advice.micro_decode}",
         ]
+        if physio.ear > 0.0:
+            findings.append(
+                f"生理微动作指标：闭眼占比 PERCLOS {physio.perclos * 100:.1f}%、"
+                f"眨眼节律 {physio.blink_rate:.0f} 次/分、打哈欠 {physio.yawn_count} 次、"
+                f"瞬态微表情闪现 {physio.micro_events_per_min} 次/分。"
+            )
 
         return HealthReport(
             generated_at=datetime.fromtimestamp(now_ts).strftime("%Y-%m-%d %H:%M:%S"),

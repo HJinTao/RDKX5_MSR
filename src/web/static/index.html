@@ -364,6 +364,85 @@
       font-weight: 600;
     }
 
+    /* 真实推理模式：个人基线校准与 106 关键点微动作遥测条 */
+    .live-telemetry {
+      margin-top: 16px;
+      display: none;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .live-telemetry-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .physio-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .physio-cell {
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .physio-label {
+      font-size: 11px;
+      color: var(--ink-muted);
+    }
+
+    .physio-val {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    .micro-stream {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+    }
+
+    .micro-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--amber-soft);
+      border: 1px solid var(--amber-border);
+      color: var(--amber);
+      font-size: 11.5px;
+    }
+
+    .micro-pill.good {
+      background: var(--jade-soft);
+      border-color: var(--jade-border);
+      color: var(--jade);
+    }
+
+    .micro-pill.warn {
+      background: var(--cinnabar-soft);
+      border-color: var(--cinnabar-border);
+      color: var(--cinnabar);
+    }
+
+    @media (max-width: 680px) {
+      .physio-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
     /* 离线养生处方区：用整体极淡语义底色代替粗糙单边竖条 */
     .prescription-surface {
       border-radius: 14px;
@@ -803,6 +882,38 @@
             <button class="seg-btn" type="button" data-scenario="fatigued">疲惫困倦</button>
             <button class="seg-btn" type="button" data-scenario="anxious">焦虑烦躁</button>
           </div>
+
+          <div class="live-telemetry" id="liveTelemetry">
+            <div class="live-telemetry-head">
+              <span class="chip" id="calibChip">个人基线 · 等待人脸入镜</span>
+              <button class="icon-btn" id="recalibrateBtn" type="button" title="换人测试或环境变化时重新采集 3 秒静息基线">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+                重新校准基线
+              </button>
+            </div>
+            <div class="physio-grid">
+              <div class="physio-cell">
+                <span class="physio-label">闭眼占比 PERCLOS</span>
+                <span class="physio-val tabular" id="physioPerclos">0.0%</span>
+              </div>
+              <div class="physio-cell">
+                <span class="physio-label">眨眼节律 / 哈欠</span>
+                <span class="physio-val tabular" id="physioBlink">0 /分 · 0次</span>
+              </div>
+              <div class="physio-cell">
+                <span class="physio-label">眉心紧绷度 AU4</span>
+                <span class="physio-val tabular" id="physioBrow">0%</span>
+              </div>
+              <div class="physio-cell">
+                <span class="physio-label">愉悦效价 Valence</span>
+                <span class="physio-val tabular" id="physioValence">0.00</span>
+              </div>
+            </div>
+            <div class="micro-stream" id="microEventStream">
+              <span class="scenario-caption">瞬态微表情捕获</span>
+              <span class="zone-meta">暂未捕获明显短促波动</span>
+            </div>
+          </div>
         </div>
 
         <!-- 专属离线养生处方 -->
@@ -1086,15 +1197,56 @@
       document.getElementById("adviceTcm").textContent = adv.tcm_tip;
 
       const bar = document.getElementById("scenarioBar");
+      const liveTel = document.getElementById("liveTelemetry");
       if (state.scenario === "live") {
         bar.style.display = "none";
+        liveTel.style.display = "flex";
+        const p = state.physio || {};
+        const calibChip = document.getElementById("calibChip");
+        if (state.calibrated) {
+          calibChip.textContent = "个人基线 · 已自校准完成";
+          calibChip.style.color = "var(--jade)";
+          calibChip.style.borderColor = "var(--jade-border)";
+        } else {
+          const pct = Math.round((state.calibration_progress || 0) * 100);
+          calibChip.textContent = `个人基线 · 正在自然采集 ${pct}%`;
+          calibChip.style.color = "var(--amber)";
+          calibChip.style.borderColor = "var(--amber-border)";
+        }
+        document.getElementById("physioPerclos").textContent =
+          `${((p.perclos || 0) * 100).toFixed(1)}%`;
+        document.getElementById("physioBlink").textContent =
+          `${Math.round(p.blink_rate || 0)}/分 · ${p.yawn_count || 0}次`;
+        document.getElementById("physioBrow").textContent =
+          `${Math.round((p.brow_tension || 0) * 100)}%`;
+        const val = Number(p.valence || 0);
+        document.getElementById("physioValence").textContent =
+          `${val >= 0 ? "+" : ""}${val.toFixed(2)}`;
+
+        const evWrap = document.getElementById("microEventStream");
+        const events = state.recent_micro_events || [];
+        if (events.length === 0) {
+          evWrap.innerHTML = `<span class="scenario-caption">瞬态微表情捕获</span><span class="zone-meta">暂未捕获明显短促波动（近 1 分钟 ${p.micro_events_per_min || 0} 次）</span>`;
+        } else {
+          const pills = events.slice(0, 4).map(ev => {
+            const cls = ev.event_type === "smile_flash" ? "good" : (ev.event_type === "yawn" || ev.event_type === "micro_sleep" ? "warn" : "");
+            return `<span class="micro-pill ${cls} tabular">${ev.time_label} ${ev.label_cn} · ${ev.duration_ms}ms</span>`;
+          }).join("");
+          evWrap.innerHTML = `<span class="scenario-caption">瞬态微表情捕获</span>${pills}`;
+        }
       } else {
         bar.style.display = "flex";
+        liveTel.style.display = "none";
         document.querySelectorAll(".seg-btn").forEach(btn => {
           btn.classList.toggle("active", btn.dataset.scenario === state.scenario);
         });
       }
     }
+
+    document.getElementById("recalibrateBtn").addEventListener("click", async () => {
+      await fetch("/api/recalibrate", { method: "POST" });
+      fetchStateOnce();
+    });
 
     document.querySelectorAll(".seg-btn").forEach(btn => {
       btn.addEventListener("click", async () => {

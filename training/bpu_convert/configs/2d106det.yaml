@@ -1,0 +1,25 @@
+model_parameters:
+  onnx_model: "../static_onnx/2d106det.onnx"
+  march: "bayes-e"
+  layer_out_dump: False
+  working_dir: "../work_2d106det"
+  output_model_file_prefix: "2d106det_bayes"
+
+input_parameters:
+  input_name: "data"
+  input_type_rt: "nv12"
+  input_type_train: "rgb"
+  input_layout_train: "NCHW"
+  input_shape: "1x3x192x192"
+  # 2d106det.onnx 首层已内置归一化节点，外部无需再减均值除方差
+  norm_type: "no_preprocess"
+
+calibration_parameters:
+  cal_data_dir: "../calib/lmk_192"
+  cal_data_type: "float32"
+  preprocess_on: True
+  calibration_type: "default"
+
+compiler_parameters:
+  compile_mode: "latency"
+  optimize_level: "O3"

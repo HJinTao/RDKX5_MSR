@@ -13,6 +13,7 @@ from src.capture.base import FrameSource
 from src.capture.factory import create_frame_source
 from src.common.config import AppConfig
 from src.common.models import ExpressionResult, HealthReport, WellnessSnapshot
+from src.pipeline.face_geometry import LEFT_BROW_5, LEFT_EYE_6, RIGHT_BROW_5, RIGHT_EYE_6
 from src.runtime.base import InferenceBackend
 from src.runtime.factory import create_inference_backend
 from src.runtime.mock_backend import MockInferenceBackend
@@ -163,6 +164,25 @@ class AnalysisPipeline:
                 cv2.LINE_AA,
             )
 
+            # 叠加克制的眉眼唇 106 关键点轮廓（真实推理模式）
+            if result.landmarks and len(result.landmarks) >= 106:
+                overlay = canvas.copy()
+                lmk = result.landmarks
+
+                def _poly(indices: tuple[int, ...], closed: bool = False) -> None:
+                    pts = np.array(
+                        [[int(round(lmk[i][0])), int(round(lmk[i][1]))] for i in indices],
+                        dtype=np.int32,
+                    )
+                    cv2.polylines(overlay, [pts], closed, color, 1, cv2.LINE_AA)
+
+                _poly(LEFT_BROW_5, closed=False)
+                _poly(RIGHT_BROW_5, closed=False)
+                _poly(LEFT_EYE_6, closed=True)
+                _poly(RIGHT_EYE_6, closed=True)
+                _poly((52, 64, 63, 71, 67, 68, 61, 58, 59, 53, 56, 55), closed=True)
+                cv2.addWeighted(overlay, 0.55, canvas, 0.45, 0.0, dst=canvas)
+
         return canvas
 
     def get_latest_jpeg(self) -> bytes | None:
@@ -188,6 +208,12 @@ class AnalysisPipeline:
         self._backend.set_scenario(scenario)
         logger.info("切换演示场景为: %s", scenario)
         return self._backend.get_scenario()
+
+    def recalibrate_baseline(self) -> None:
+        """重新触发个人自然静息基线校准（真实推理模式下生效）。"""
+        self._backend.reset_calibration()
+        self._wellness.clear_micro_events()
+        logger.info("已触发个人静息基线重新校准。")
 
     @property
     def is_running(self) -> bool:

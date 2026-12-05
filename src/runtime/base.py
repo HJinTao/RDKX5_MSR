@@ -38,3 +38,7 @@ class InferenceBackend(ABC):
     def get_scenario(self) -> str:
         """返回当前演示场景标识。"""
         return "live"
+
+    def reset_calibration(self) -> None:
+        """可选：重置个人自然静息基线校准（真实推理后端生效）。"""
+        return None

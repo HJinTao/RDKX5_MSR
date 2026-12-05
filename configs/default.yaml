@@ -15,9 +15,20 @@ capture:
   fps: 30
 
 runtime:
-  # 可选值: mock | onnx | bpu
-  backend: "mock"
+  # 可选值: auto | bpu | onnx | mock（auto 按 RDK X5 BPU -> ONNX -> Mock 顺序优雅降级）
+  backend: "auto"
   model_dir: "models"
+  # 人脸检测输入边长（640 精度最高；320 速度更快）
+  det_input_size: 640
+  det_score_thresh: 0.45
+  # 跳帧检测间隔（1=每帧全图检测；2=每隔一帧用上帧位置平滑复用，大幅省算力）
+  det_interval: 2
+  # 个人自然静息基线校准帧数（约 2~3 秒）
+  calibration_frames: 45
+  # 快流指数平滑系数（越大响应越快，越小越稳）
+  ema_alpha: 0.35
+  # 是否在预览画面叠加轻盈的眉眼唇关键点轮廓
+  draw_landmarks: true
 
 wellness:
   # 健康状态统计窗口（秒）

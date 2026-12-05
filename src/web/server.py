@@ -79,6 +79,14 @@ def create_app(cfg: AppConfig, pipeline: AnalysisPipeline | None = None) -> Fast
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"scenario": current}
 
+    @app.post("/api/recalibrate")
+    async def api_recalibrate() -> dict[str, str]:
+        active_pipeline.recalibrate_baseline()
+        return {
+            "status": "calibrating",
+            "message": "已重置个人静息基线，请自然放松直视镜头约 3 秒。",
+        }
+
     @app.get("/api/video")
     async def api_video() -> StreamingResponse:
         async def frame_stream() -> AsyncGenerator[bytes, None]:

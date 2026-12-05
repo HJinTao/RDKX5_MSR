@@ -33,6 +33,12 @@ class RuntimeConfig:
 
     backend: str = "mock"
     model_dir: str = "models"
+    det_input_size: int = 640
+    det_score_thresh: float = 0.45
+    det_interval: int = 2
+    calibration_frames: int = 45
+    ema_alpha: float = 0.35
+    draw_landmarks: bool = True
 
 
 @dataclass
@@ -129,6 +135,12 @@ def load_config(
         runtime=RuntimeConfig(
             backend=str(os.getenv("RDK_BACKEND", rt_sec.get("backend", "mock"))),
             model_dir=str(rt_sec.get("model_dir", "models")),
+            det_input_size=int(rt_sec.get("det_input_size", 640)),
+            det_score_thresh=float(rt_sec.get("det_score_thresh", 0.45)),
+            det_interval=int(rt_sec.get("det_interval", 2)),
+            calibration_frames=int(rt_sec.get("calibration_frames", 45)),
+            ema_alpha=float(rt_sec.get("ema_alpha", 0.35)),
+            draw_landmarks=bool(rt_sec.get("draw_landmarks", True)),
         ),
         wellness=WellnessConfig(
             window_seconds=int(well_sec.get("window_seconds", 60)),

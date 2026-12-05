@@ -29,6 +29,38 @@ class FaceBox:
 
 
 @dataclass
+class MicroExpressionEvent:
+    """短时间窗口内捕获的瞬态微表情或生理事件。"""
+
+    timestamp: float
+    time_label: str
+    event_type: str
+    label_cn: str
+    duration_ms: int
+    intensity: float = 0.5
+
+
+@dataclass
+class PhysioMetrics:
+    """基于 106 关键点与情绪效价提取的可解释生理微动作指标。"""
+
+    ear: float = 0.0
+    mar: float = 0.0
+    perclos: float = 0.0
+    blink_rate: float = 0.0
+    yawn_count: int = 0
+    brow_tension: float = 0.0
+    lip_tension: float = 0.0
+    head_pitch: float = 0.0
+    head_yaw: float = 0.0
+    valence: float = 0.0
+    arousal: float = 0.0
+    micro_events_per_min: int = 0
+    calibrated: bool = False
+    calibration_progress: float = 0.0
+
+
+@dataclass
 class ExpressionResult:
     """单帧微表情与疲劳分析结果。"""
 
@@ -41,6 +73,9 @@ class ExpressionResult:
     fatigue_score: float
     inference_ms: float
     backend_name: str
+    landmarks: list[tuple[float, float]] | None = None
+    physio: PhysioMetrics | None = None
+    micro_event: MicroExpressionEvent | None = None
 
 
 @dataclass
@@ -93,6 +128,10 @@ class WellnessSnapshot:
     backend_name: str
     scenario: str
     privacy_mode: str = "100% 本地离线推理"
+    physio: PhysioMetrics = field(default_factory=PhysioMetrics)
+    recent_micro_events: list[MicroExpressionEvent] = field(default_factory=list)
+    calibrated: bool = False
+    calibration_progress: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         """转换为可直接 JSON 序列化的字典。"""
