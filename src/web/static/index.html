@@ -1,0 +1,1186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>微表情里的健康密码 · RDK X5 智能养生终端</title>
+  <style>
+    @font-face {
+      font-family: "IBM Plex Sans";
+      font-style: normal;
+      font-weight: 400 700;
+      font-display: swap;
+      src: url("/static/fonts/ibm-plex-sans-latin.woff2") format("woff2");
+    }
+    @font-face {
+      font-family: "JetBrains Mono";
+      font-style: normal;
+      font-weight: 400 700;
+      font-display: swap;
+      src: url("/static/fonts/jetbrains-mono-latin.woff2") format("woff2");
+    }
+
+    :root {
+      --bg-canvas: #090e0c;
+      --bg-panel: #0f1614;
+      --bg-elevated: #16211d;
+      --bg-hover: #1d2b26;
+      --hairline: rgba(214, 234, 223, 0.09);
+      --hairline-strong: rgba(214, 234, 223, 0.16);
+
+      --ink-primary: #edf3ef;
+      --ink-secondary: #98afa3;
+      --ink-muted: #6e8579;
+
+      --jade: #52c79a;
+      --jade-soft: rgba(82, 199, 154, 0.12);
+      --jade-border: rgba(82, 199, 154, 0.30);
+
+      --amber: #e4a853;
+      --amber-soft: rgba(228, 168, 83, 0.13);
+      --amber-border: rgba(228, 168, 83, 0.32);
+
+      --cinnabar: #e4725e;
+      --cinnabar-soft: rgba(228, 114, 94, 0.13);
+      --cinnabar-border: rgba(228, 114, 94, 0.34);
+
+      --font-sans: "IBM Plex Sans", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+      --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    ::selection {
+      background: rgba(82, 199, 154, 0.28);
+      color: #f4faf6;
+    }
+
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track { background: var(--bg-canvas); }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(152, 175, 163, 0.24);
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(152, 175, 163, 0.42); }
+
+    :focus-visible {
+      outline: 2px solid var(--jade);
+      outline-offset: 2px;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background-color: var(--bg-canvas);
+      background-image: radial-gradient(ellipse 80% 50% at 15% 0%, rgba(36, 86, 68, 0.22), transparent 60%);
+      color: var(--ink-primary);
+      min-height: 100vh;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .tabular {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .icon {
+      width: 15px;
+      height: 15px;
+      stroke: currentColor;
+      stroke-width: 1.65;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+
+    /* 整机架构外框：以极细结构分割线替代堆砌圆角白卡片 */
+    .console {
+      max-width: 1560px;
+      min-height: 100vh;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      border-left: 1px solid var(--hairline);
+      border-right: 1px solid var(--hairline);
+      background: var(--bg-panel);
+    }
+
+    /* 顶部仪表主轨 */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 16px 28px;
+      border-bottom: 1px solid var(--hairline);
+      background: rgba(9, 14, 12, 0.65);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .brand-seal {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--jade-soft);
+      border: 1px solid var(--jade-border);
+      color: var(--jade);
+      display: grid;
+      place-items: center;
+    }
+
+    .brand h1 {
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--ink-primary);
+      line-height: 1.2;
+    }
+
+    .brand-sub {
+      font-size: 12px;
+      color: var(--ink-secondary);
+      margin-top: 2px;
+    }
+
+    .telemetry-rail {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      color: var(--ink-secondary);
+      background: var(--bg-elevated);
+      border: 1px solid var(--hairline);
+    }
+
+    .chip-privacy {
+      color: var(--jade);
+      background: var(--jade-soft);
+      border-color: var(--jade-border);
+      font-weight: 500;
+    }
+
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--jade);
+      transition: background-color 0.3s ease;
+    }
+
+    .live-dot.reconnecting {
+      background: var(--amber);
+    }
+
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--hairline-strong);
+      background: transparent;
+      color: var(--ink-primary);
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      transition: background-color 0.2s var(--ease-out-expo), border-color 0.2s var(--ease-out-expo);
+    }
+
+    .icon-btn:hover {
+      background: var(--bg-hover);
+      border-color: rgba(214, 234, 223, 0.28);
+    }
+
+    /* 主体两栏非对称控制台 */
+    .workspace {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(0, 1.18fr) minmax(380px, 0.92fr);
+    }
+
+    .stage-left {
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--hairline);
+    }
+
+    .stage-right {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .zone {
+      padding: 24px 28px;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .zone:last-child {
+      border-bottom: none;
+    }
+
+    .zone-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .zone-title {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--ink-primary);
+    }
+
+    .zone-meta {
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    /* 电影感生物视觉视窗：带极细光学取景框内距 */
+    .viewport-shell {
+      position: relative;
+      border-radius: 16px;
+      padding: 8px;
+      background: #060a08;
+      border: 1px solid var(--hairline-strong);
+    }
+
+    .viewport-frame {
+      position: relative;
+      border-radius: 10px;
+      overflow: hidden;
+      aspect-ratio: 4 / 3;
+      background: #060a08;
+    }
+
+    .viewport-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .viewport-hud-top {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+    }
+
+    .viewport-hud-bottom {
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      bottom: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 10px;
+      pointer-events: none;
+    }
+
+    .hud-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      border-radius: 10px;
+      background: rgba(9, 14, 12, 0.78);
+      border: 1px solid rgba(214, 234, 223, 0.14);
+      backdrop-filter: blur(8px);
+      font-size: 12.5px;
+      color: var(--ink-primary);
+    }
+
+    .hud-tag strong {
+      color: var(--jade);
+      font-weight: 600;
+    }
+
+    /* 模拟体验场景切换条（真实摄像头接入后自动收起） */
+    .scenario-strip {
+      margin-top: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .scenario-caption {
+      font-size: 12px;
+      color: var(--ink-muted);
+      margin-right: 4px;
+    }
+
+    .seg-btn {
+      border: 1px solid var(--hairline);
+      background: transparent;
+      color: var(--ink-secondary);
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.2s var(--ease-out-expo);
+    }
+
+    .seg-btn:hover {
+      color: var(--ink-primary);
+      border-color: var(--hairline-strong);
+      background: var(--bg-elevated);
+    }
+
+    .seg-btn.active {
+      color: #09130f;
+      background: var(--jade);
+      border-color: var(--jade);
+      font-weight: 600;
+    }
+
+    /* 离线养生处方区：用整体极淡语义底色代替粗糙单边竖条 */
+    .prescription-surface {
+      border-radius: 14px;
+      padding: 20px 22px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--hairline);
+      transition: background-color 0.35s var(--ease-out-expo), border-color 0.35s var(--ease-out-expo);
+    }
+
+    .prescription-surface.level-good {
+      background: rgba(82, 199, 154, 0.055);
+      border-color: rgba(82, 199, 154, 0.20);
+    }
+
+    .prescription-surface.level-notice {
+      background: rgba(228, 168, 83, 0.065);
+      border-color: rgba(228, 168, 83, 0.24);
+    }
+
+    .prescription-surface.level-warning {
+      background: rgba(228, 114, 94, 0.075);
+      border-color: rgba(228, 114, 94, 0.28);
+    }
+
+    .rx-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .rx-headline {
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--ink-primary);
+    }
+
+    .state-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .state-pill.level-good {
+      color: var(--jade);
+      background: var(--jade-soft);
+    }
+
+    .state-pill.level-notice {
+      color: var(--amber);
+      background: var(--amber-soft);
+    }
+
+    .state-pill.level-warning {
+      color: var(--cinnabar);
+      background: var(--cinnabar-soft);
+    }
+
+    .rx-summary {
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+      max-width: 68ch;
+      margin-bottom: 16px;
+    }
+
+    .rx-actions {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .rx-actions li {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 13.5px;
+      color: var(--ink-primary);
+      max-width: 68ch;
+    }
+
+    .rx-check {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--jade-soft);
+      color: var(--jade);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+
+    .rx-tcm {
+      padding-top: 14px;
+      border-top: 1px solid var(--hairline);
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+    }
+
+    /* 右侧核心生命体征区 */
+    .vitality-hero {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      align-items: center;
+      gap: 24px;
+    }
+
+    .arc-wrap {
+      position: relative;
+      width: 136px;
+      height: 136px;
+      display: grid;
+      place-items: center;
+    }
+
+    .arc-svg {
+      width: 136px;
+      height: 136px;
+      transform: rotate(-90deg);
+    }
+
+    .arc-track {
+      fill: none;
+      stroke: rgba(214, 234, 223, 0.09);
+      stroke-width: 7;
+    }
+
+    .arc-fill {
+      fill: none;
+      stroke: var(--jade);
+      stroke-width: 7;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 0.7s var(--ease-out-expo), stroke 0.4s ease;
+    }
+
+    .arc-center {
+      position: absolute;
+      text-align: center;
+    }
+
+    .vitality-num {
+      font-size: 40px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1;
+      color: var(--ink-primary);
+    }
+
+    .vitality-unit {
+      font-size: 11px;
+      color: var(--ink-muted);
+      margin-top: 4px;
+    }
+
+    .sub-metrics {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .metric-row {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .metric-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .metric-name {
+      font-size: 13px;
+      color: var(--ink-secondary);
+    }
+
+    .metric-val {
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    .metric-sub {
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .hairline-meter {
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(214, 234, 223, 0.09);
+      overflow: hidden;
+    }
+
+    .hairline-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.55s var(--ease-out-expo), background-color 0.35s ease;
+    }
+
+    /* 趋势波形图 */
+    .chart-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-size: 12px;
+      color: var(--ink-secondary);
+    }
+
+    .legend-dot {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .legend-line {
+      width: 12px;
+      height: 2.5px;
+      border-radius: 2px;
+    }
+
+    #trendSvg {
+      width: 100%;
+      height: 164px;
+      display: block;
+    }
+
+    /* 情绪谱系分布 */
+    .spectrum-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px 24px;
+    }
+
+    .spec-item {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .spec-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 12.5px;
+    }
+
+    .spec-name { color: var(--ink-secondary); }
+    .spec-pct { color: var(--ink-primary); font-weight: 600; }
+
+    /* 报告与播报操作条 */
+    .action-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      border: none;
+      border-radius: 10px;
+      padding: 10px 18px;
+      background: var(--jade);
+      color: #07130e;
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.15s ease, filter 0.2s ease;
+    }
+
+    .btn-primary:hover { filter: brightness(1.06); }
+    .btn-primary:active { transform: scale(0.985); }
+
+    .btn-ghost {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid var(--hairline-strong);
+      border-radius: 10px;
+      padding: 10px 16px;
+      background: transparent;
+      color: var(--ink-primary);
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 0.2s var(--ease-out-expo), border-color 0.2s ease;
+    }
+
+    .btn-ghost:hover {
+      background: var(--bg-hover);
+      border-color: rgba(214, 234, 223, 0.28);
+    }
+
+    .report-drawer {
+      margin-top: 16px;
+      padding: 16px 18px;
+      border-radius: 12px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--hairline);
+      font-size: 13px;
+      color: var(--ink-secondary);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .report-drawer h3 {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    .report-findings {
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      color: var(--ink-primary);
+    }
+
+    @media (max-width: 1080px) {
+      .workspace { grid-template-columns: 1fr; }
+      .stage-left { border-right: none; border-bottom: 1px solid var(--hairline); }
+      .zone { padding: 20px; }
+      .topbar { padding: 14px 20px; }
+    }
+
+    @media (max-width: 600px) {
+      .vitality-hero { grid-template-columns: 1fr; justify-items: start; }
+      .spectrum-grid { grid-template-columns: 1fr; }
+      .viewport-hud-top, .viewport-hud-bottom { left: 8px; right: 8px; }
+      .viewport-hud-top { top: 8px; }
+      .viewport-hud-bottom { bottom: 8px; }
+      .hud-tag { padding: 4px 8px; font-size: 11px; gap: 5px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; animation: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="console">
+    <!-- 顶部主轨 -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-seal" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24" style="width:19px;height:19px;">
+            <path d="M12 3c4.5 2.5 7 6.3 7 10.2A7 7 0 0 1 5 13.2C5 9.3 7.5 5.5 12 3Z"/>
+            <path d="M12 9v8"/>
+            <path d="M9 13.5 12 11l3 2.5"/>
+          </svg>
+        </div>
+        <div>
+          <h1>微表情里的健康密码</h1>
+          <div class="brand-sub" id="hardwareMeta">RDK X5 端侧智能养生终端 · 正在同步硬件信息</div>
+        </div>
+      </div>
+
+      <div class="telemetry-rail">
+        <span class="chip chip-privacy">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
+          100% 本地离线 · 画面不出板子
+        </span>
+        <span class="chip tabular" id="perfPill">FPS -- · -- ms</span>
+        <span class="chip">
+          <span class="live-dot" id="connDot"></span>
+          <span id="connText">实时流已连接</span>
+        </span>
+        <button class="icon-btn" id="fullscreenBtn" type="button" title="切换 HDMI 全屏演示">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+          全屏演示
+        </button>
+      </div>
+    </header>
+
+    <!-- 主体两栏工作台 -->
+    <main class="workspace">
+      <!-- 左侧：生物视觉主视窗 + 专属离线养生处方 -->
+      <section class="stage-left">
+        <div class="zone">
+          <div class="zone-head">
+            <h2 class="zone-title">实时微表情感知视窗</h2>
+            <span class="zone-meta tabular" id="dominantMeta">主导情绪 · 等待信号</span>
+          </div>
+
+          <div class="viewport-shell">
+            <div class="viewport-frame">
+              <img id="videoStream" src="/api/video" alt="RDK X5 实时微表情感知画面" />
+
+              <div class="viewport-hud-top">
+                <div class="hud-tag">
+                  <svg class="icon" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2Z"/><circle cx="12" cy="13" r="4"/></svg>
+                  <span id="sourceBadge">检测视频源...</span>
+                </div>
+                <div class="hud-tag tabular">
+                  有效样本 <strong id="sampleCount">0</strong>
+                </div>
+              </div>
+
+              <div class="viewport-hud-bottom">
+                <div class="hud-tag">
+                  <svg class="icon" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                  微表情信号 <strong id="microTag">--</strong>
+                </div>
+                <div class="hud-tag">
+                  状态研判 <strong id="moodStateHud">分析中</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="scenario-strip" id="scenarioBar">
+            <span class="scenario-caption">模拟状态体验</span>
+            <button class="seg-btn active" type="button" data-scenario="auto">自动演进</button>
+            <button class="seg-btn" type="button" data-scenario="calm">平和放松</button>
+            <button class="seg-btn" type="button" data-scenario="happy">愉悦舒展</button>
+            <button class="seg-btn" type="button" data-scenario="tense">紧张皱眉</button>
+            <button class="seg-btn" type="button" data-scenario="fatigued">疲惫困倦</button>
+            <button class="seg-btn" type="button" data-scenario="anxious">焦虑烦躁</button>
+          </div>
+        </div>
+
+        <!-- 专属离线养生处方 -->
+        <div class="zone">
+          <div class="zone-head">
+            <h2 class="zone-title">专属离线养生处方</h2>
+            <span class="zone-meta">本地规则库实时匹配 · 断网稳定运行</span>
+          </div>
+
+          <article class="prescription-surface level-good" id="adviceCard">
+            <div class="rx-top">
+              <h3 class="rx-headline" id="adviceTitle">正在解读面部微表情健康信号...</h3>
+              <span class="state-pill level-good" id="adviceBadge">状态评估中</span>
+            </div>
+
+            <p class="rx-summary" id="adviceSummary">等待采样窗口稳定后为您输出个性化养生调理方案。</p>
+
+            <ul class="rx-actions" id="adviceActions"></ul>
+
+            <div class="rx-tcm">
+              <svg class="icon" viewBox="0 0 24 24" style="margin-top:2px;color:var(--jade);"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/></svg>
+              <span id="adviceTcm">中医情志贴士加载中...</span>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- 右侧：精密遥测面板 -->
+      <aside class="stage-right">
+        <!-- 核心三项健康指数 -->
+        <div class="zone">
+          <div class="zone-head">
+            <h2 class="zone-title">健康活力与身心负荷</h2>
+            <span class="zone-meta">60 秒滑动时间窗</span>
+          </div>
+
+          <div class="vitality-hero">
+            <div class="arc-wrap">
+              <svg class="arc-svg" viewBox="0 0 120 120" aria-hidden="true">
+                <circle class="arc-track" cx="60" cy="60" r="50" />
+                <circle class="arc-fill" id="vitalityArc" cx="60" cy="60" r="50" stroke-dasharray="314.16" stroke-dashoffset="314.16" />
+              </svg>
+              <div class="arc-center">
+                <div class="vitality-num tabular" id="wellnessVal">--</div>
+                <div class="vitality-unit">综合健康活力</div>
+              </div>
+            </div>
+
+            <div class="sub-metrics">
+              <div class="metric-row">
+                <div class="metric-top">
+                  <span class="metric-name">情绪压力负荷</span>
+                  <span class="metric-val tabular" id="stressVal">--</span>
+                </div>
+                <div class="hairline-meter">
+                  <div class="hairline-fill" id="stressBar" style="width: 0%; background: var(--amber);"></div>
+                </div>
+                <span class="metric-sub">反映眉心紧绷、微抿唇等隐性紧张信号</span>
+              </div>
+
+              <div class="metric-row">
+                <div class="metric-top">
+                  <span class="metric-name">用眼与精力疲劳</span>
+                  <span class="metric-val tabular" id="fatigueVal">--</span>
+                </div>
+                <div class="hairline-meter">
+                  <div class="hairline-fill" id="fatigueBar" style="width: 0%; background: var(--cinnabar);"></div>
+                </div>
+                <span class="metric-sub" id="fatigueLevel">正在评估疲劳等级</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 实时趋势波形 -->
+        <div class="zone">
+          <div class="zone-head">
+            <h2 class="zone-title">身心趋势波形</h2>
+            <div class="chart-legend">
+              <span class="legend-dot"><span class="legend-line" style="background:var(--jade);"></span>健康活力</span>
+              <span class="legend-dot"><span class="legend-line" style="background:var(--amber);"></span>压力负荷</span>
+              <span class="legend-dot"><span class="legend-line" style="background:var(--cinnabar);"></span>疲劳指数</span>
+            </div>
+          </div>
+          <svg id="trendSvg" viewBox="0 0 560 164" preserveAspectRatio="none" role="img" aria-label="健康活力与压力疲劳趋势曲线"></svg>
+        </div>
+
+        <!-- 六维情绪谱系 -->
+        <div class="zone">
+          <div class="zone-head">
+            <h2 class="zone-title">六维微表情情绪分布</h2>
+            <span class="zone-meta">实时概率占比</span>
+          </div>
+          <div class="spectrum-grid" id="distGrid"></div>
+        </div>
+
+        <!-- 阶段小结与语音播报 -->
+        <div class="zone">
+          <div class="zone-head">
+            <h2 class="zone-title">阶段健康小结与语音陪伴</h2>
+            <span class="zone-meta">仅汇总脱敏文字指标</span>
+          </div>
+
+          <div class="action-bar">
+            <button class="btn-primary" id="genReportBtn" type="button">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
+              生成本次健康小结
+            </button>
+            <button class="btn-ghost" id="speakBtn" type="button">
+              <svg class="icon" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+              语音播报当前建议
+            </button>
+          </div>
+
+          <div class="report-drawer" id="reportBox">
+            <h3>尚未生成阶段小结</h3>
+            <p>点击「生成本次健康小结」，即可在 RDK X5 本地输出一份可直接用于演示的微表情健康评估报告。</p>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <script>
+    let latestState = null;
+    const ARC_CIRCUMFERENCE = 2 * Math.PI * 50;
+
+    const EMOTION_COLORS = {
+      calm: "#52c79a",
+      happy: "#6bd6aa",
+      tense: "#e4a853",
+      fatigued: "#d98b5f",
+      anxious: "#e4725e",
+      surprised: "#7ea6c4"
+    };
+
+    function smoothPath(coords) {
+      if (coords.length < 2) return "";
+      let d = `M${coords[0][0].toFixed(1)},${coords[0][1].toFixed(1)}`;
+      for (let i = 1; i < coords.length; i++) {
+        const prev = coords[i - 1];
+        const curr = coords[i];
+        const midX = ((prev[0] + curr[0]) / 2).toFixed(1);
+        d += ` C${midX},${prev[1].toFixed(1)} ${midX},${curr[1].toFixed(1)} ${curr[0].toFixed(1)},${curr[1].toFixed(1)}`;
+      }
+      return d;
+    }
+
+    function renderTrendChart(points) {
+      const svg = document.getElementById("trendSvg");
+      const W = 560, H = 164, padL = 28, padR = 12, padT = 14, padB = 22;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+
+      let html = `
+        <defs>
+          <linearGradient id="jadeArea" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#52c79a" stop-opacity="0.24"/>
+            <stop offset="100%" stop-color="#52c79a" stop-opacity="0.0"/>
+          </linearGradient>
+        </defs>
+      `;
+
+      [0, 50, 100].forEach(v => {
+        const y = padT + (1 - v / 100) * plotH;
+        html += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(214,234,223,0.08)" stroke-dasharray="3 4" stroke-width="1"/>`;
+        html += `<text x="${padL - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="#6e8579" font-family="JetBrains Mono, monospace" font-size="10">${v}</text>`;
+      });
+
+      if (!points || points.length < 2) {
+        html += `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="#6e8579" font-size="12.5">正在累计时序样本，约 3 秒后呈现趋势波形...</text>`;
+        svg.innerHTML = html;
+        return;
+      }
+
+      const toCoords = (key) => points.map((pt, idx) => {
+        const x = padL + (idx / (points.length - 1)) * plotW;
+        const val = Math.max(0, Math.min(100, pt[key]));
+        const y = padT + (1 - val / 100) * plotH;
+        return [x, y];
+      });
+
+      const wellCoords = toCoords("wellness_score");
+      const stressCoords = toCoords("stress_score");
+      const fatCoords = toCoords("fatigue_score");
+
+      const wellLine = smoothPath(wellCoords);
+      const lastWell = wellCoords[wellCoords.length - 1];
+      const firstWell = wellCoords[0];
+      const baseY = padT + plotH;
+      const wellArea = `${wellLine} L${lastWell[0].toFixed(1)},${baseY} L${firstWell[0].toFixed(1)},${baseY} Z`;
+
+      html += `<path d="${wellArea}" fill="url(#jadeArea)"/>`;
+      html += `<path d="${smoothPath(stressCoords)}" fill="none" stroke="#e4a853" stroke-width="1.6" stroke-opacity="0.88"/>`;
+      html += `<path d="${smoothPath(fatCoords)}" fill="none" stroke="#e4725e" stroke-width="1.6" stroke-opacity="0.88"/>`;
+      html += `<path d="${wellLine}" fill="none" stroke="#52c79a" stroke-width="2.4"/>`;
+      html += `<circle cx="${lastWell[0].toFixed(1)}" cy="${lastWell[1].toFixed(1)}" r="4" fill="#52c79a" stroke="#0f1614" stroke-width="2"/>`;
+
+      // 首尾时间刻度
+      const firstLabel = points[0].time_label || "";
+      const lastLabel = points[points.length - 1].time_label || "";
+      html += `<text x="${padL}" y="${H - 4}" fill="#6e8579" font-family="JetBrains Mono, monospace" font-size="10">${firstLabel}</text>`;
+      html += `<text x="${W - padR}" y="${H - 4}" text-anchor="end" fill="#6e8579" font-family="JetBrains Mono, monospace" font-size="10">${lastLabel}</text>`;
+
+      svg.innerHTML = html;
+    }
+
+    function renderDistribution(dist, labelsCn) {
+      const grid = document.getElementById("distGrid");
+      const entries = Object.entries(dist || {});
+      grid.innerHTML = entries.map(([key, pct]) => {
+        const label = (labelsCn && labelsCn[key]) || key;
+        const color = EMOTION_COLORS[key] || "#52c79a";
+        return `
+          <div class="spec-item">
+            <div class="spec-row">
+              <span class="spec-name">${label}</span>
+              <span class="spec-pct tabular">${Number(pct).toFixed(1)}%</span>
+            </div>
+            <div class="hairline-meter">
+              <div class="hairline-fill" style="width:${Math.min(100, pct)}%; background:${color};"></div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function applyState(state) {
+      latestState = state;
+
+      document.getElementById("hardwareMeta").textContent =
+        `RDK X5 端侧终端 · 引擎：${state.backend_name}`;
+      document.getElementById("perfPill").textContent =
+        `FPS ${state.fps.toFixed(1)} · ${state.inference_ms.toFixed(1)} ms`;
+      document.getElementById("sourceBadge").textContent = state.source_name;
+      document.getElementById("dominantMeta").textContent =
+        `主导情绪 · ${state.dominant_emotion_cn}`;
+      document.getElementById("microTag").textContent = state.micro_expression_tag;
+      document.getElementById("sampleCount").textContent = state.sample_count;
+      document.getElementById("moodStateHud").textContent = state.mood_state;
+
+      // 环形活力刻度
+      const well = Math.max(0, Math.min(100, state.wellness_score));
+      const arc = document.getElementById("vitalityArc");
+      arc.style.strokeDashoffset = (ARC_CIRCUMFERENCE * (1 - well / 100)).toFixed(2);
+      arc.style.stroke = well >= 75 ? "var(--jade)" : (well >= 55 ? "var(--amber)" : "var(--cinnabar)");
+      document.getElementById("wellnessVal").textContent = well;
+
+      // 压力与疲劳指标
+      const stressEl = document.getElementById("stressVal");
+      stressEl.textContent = `${state.stress_score} / 100`;
+      stressEl.style.color = state.stress_score >= 60 ? "var(--cinnabar)" : (state.stress_score >= 42 ? "var(--amber)" : "var(--ink-primary)");
+      document.getElementById("stressBar").style.width = `${state.stress_score}%`;
+
+      const fatEl = document.getElementById("fatigueVal");
+      fatEl.textContent = `${state.fatigue_score} / 100`;
+      fatEl.style.color = state.fatigue_score >= 65 ? "var(--cinnabar)" : (state.fatigue_score >= 45 ? "var(--amber)" : "var(--ink-primary)");
+      document.getElementById("fatigueBar").style.width = `${state.fatigue_score}%`;
+      document.getElementById("fatigueLevel").textContent = state.fatigue_level;
+
+      renderTrendChart(state.timeline);
+      renderDistribution(state.emotion_distribution, state.emotion_labels_cn);
+
+      // 离线养生处方
+      const adv = state.advice;
+      const card = document.getElementById("adviceCard");
+      const badge = document.getElementById("adviceBadge");
+      card.className = `prescription-surface level-${adv.level}`;
+      badge.className = `state-pill level-${adv.level}`;
+      badge.textContent = adv.badge;
+      document.getElementById("adviceTitle").textContent = adv.title;
+      document.getElementById("adviceSummary").textContent = `${adv.summary} ${adv.micro_decode}`;
+      document.getElementById("adviceActions").innerHTML = (adv.actions || []).map(a => `
+        <li>
+          <span class="rx-check" aria-hidden="true">
+            <svg class="icon" viewBox="0 0 24 24" style="width:11px;height:11px;stroke-width:2.4;"><path d="m5 12 5 5L20 7"/></svg>
+          </span>
+          <span>${a}</span>
+        </li>
+      `).join("");
+      document.getElementById("adviceTcm").textContent = adv.tcm_tip;
+
+      const bar = document.getElementById("scenarioBar");
+      if (state.scenario === "live") {
+        bar.style.display = "none";
+      } else {
+        bar.style.display = "flex";
+        document.querySelectorAll(".seg-btn").forEach(btn => {
+          btn.classList.toggle("active", btn.dataset.scenario === state.scenario);
+        });
+      }
+    }
+
+    document.querySelectorAll(".seg-btn").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        await fetch("/api/demo/scenario", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scenario: btn.dataset.scenario })
+        });
+      });
+    });
+
+    document.getElementById("fullscreenBtn").addEventListener("click", () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.();
+      } else {
+        document.exitFullscreen?.();
+      }
+    });
+
+    document.getElementById("genReportBtn").addEventListener("click", async () => {
+      const box = document.getElementById("reportBox");
+      box.innerHTML = `<p>正在本地汇总微表情健康指标...</p>`;
+      try {
+        const res = await fetch("/api/report", { method: "POST" });
+        const rep = await res.json();
+        const findings = (rep.key_findings || []).map(x => `<li>${x}</li>`).join("");
+        box.innerHTML = `
+          <h3>${rep.headline} · 综合 ${rep.overall_score} 分</h3>
+          <div class="tabular" style="font-size:11.5px;color:var(--ink-muted);">${rep.generated_at} · 100% 本地离线规则引擎生成</div>
+          <p>${rep.summary}</p>
+          <ul class="report-findings">${findings}</ul>
+        `;
+      } catch (_) {
+        box.innerHTML = `<p style="color:var(--cinnabar);">生成报告失败，请确认 RDK X5 板端服务正在运行。</p>`;
+      }
+    });
+
+    document.getElementById("speakBtn").addEventListener("click", () => {
+      if (!latestState || !latestState.advice) return;
+      if (!("speechSynthesis" in window)) {
+        alert("当前浏览器暂不支持语音试听，阶段 3 将接入板端本地音箱播报。");
+        return;
+      }
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(latestState.advice.voice_text);
+      utter.lang = "zh-CN";
+      utter.rate = 0.96;
+      window.speechSynthesis.speak(utter);
+    });
+
+    let pollTimer = null;
+    async function fetchStateOnce() {
+      try {
+        const res = await fetch("/api/state");
+        if (res.ok) {
+          applyState(await res.json());
+          document.getElementById("connDot").classList.remove("reconnecting");
+          document.getElementById("connText").textContent = "实时流已连接";
+        }
+      } catch (_) {
+        document.getElementById("connDot").classList.add("reconnecting");
+        document.getElementById("connText").textContent = "等待重连";
+      }
+    }
+
+    function connectRealtime() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws/state`);
+      ws.onopen = () => {
+        document.getElementById("connDot").classList.remove("reconnecting");
+        document.getElementById("connText").textContent = "实时流已连接";
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      };
+      ws.onmessage = (ev) => {
+        try { applyState(JSON.parse(ev.data)); } catch (_) {}
+      };
+      ws.onclose = () => {
+        document.getElementById("connDot").classList.add("reconnecting");
+        document.getElementById("connText").textContent = "轮询保活中";
+        if (!pollTimer) pollTimer = setInterval(fetchStateOnce, 1000);
+        setTimeout(connectRealtime, 4000);
+      };
+    }
+
+    fetchStateOnce();
+    connectRealtime();
+  </script>
+</body>
+</html>

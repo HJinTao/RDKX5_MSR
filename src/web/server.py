@@ -1,0 +1,115 @@
+"""板端本地 Web 服务：提供实时视频流、健康状态接口与离线可视化看板。"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from src.common.config import AppConfig
+from src.pipeline.engine import AnalysisPipeline
+
+logger = logging.getLogger(__name__)
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+class ScenarioRequest(BaseModel):
+    """演示场景切换请求体。"""
+
+    scenario: str
+
+
+def create_app(cfg: AppConfig, pipeline: AnalysisPipeline | None = None) -> FastAPI:
+    """创建并装配 FastAPI 看板应用。"""
+    owned_pipeline = pipeline is None
+    active_pipeline = pipeline or AnalysisPipeline(cfg)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
+        if owned_pipeline and not active_pipeline.is_running:
+            active_pipeline.start()
+        try:
+            yield
+        finally:
+            if owned_pipeline:
+                active_pipeline.stop()
+
+    app = FastAPI(title=cfg.name, version="0.1.0", lifespan=lifespan)
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+    app.state.pipeline = active_pipeline
+    app.state.config = cfg
+
+    @app.get("/", include_in_schema=False)
+    async def index() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html")
+
+    @app.get("/api/health")
+    async def api_health() -> dict[str, Any]:
+        snap = active_pipeline.get_snapshot()
+        return {
+            "status": "ok",
+            "app_name": cfg.name,
+            "running": active_pipeline.is_running,
+            "source": snap.source_name,
+            "backend": snap.backend_name,
+            "privacy_mode": snap.privacy_mode,
+        }
+
+    @app.get("/api/state")
+    async def api_state() -> dict[str, Any]:
+        return active_pipeline.get_snapshot().to_dict()
+
+    @app.post("/api/report")
+    async def api_report() -> dict[str, Any]:
+        return active_pipeline.generate_report().to_dict()
+
+    @app.post("/api/demo/scenario")
+    async def api_demo_scenario(payload: ScenarioRequest) -> dict[str, str]:
+        try:
+            current = active_pipeline.set_demo_scenario(payload.scenario)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"scenario": current}
+
+    @app.get("/api/video")
+    async def api_video() -> StreamingResponse:
+        async def frame_stream() -> AsyncGenerator[bytes, None]:
+            try:
+                while True:
+                    jpeg = active_pipeline.get_latest_jpeg()
+                    if jpeg is not None:
+                        yield (
+                            b"--frame\r\n"
+                            b"Content-Type: image/jpeg\r\n"
+                            b"Cache-Control: no-cache\r\n\r\n" + jpeg + b"\r\n"
+                        )
+                    await asyncio.sleep(0.06)
+            except asyncio.CancelledError:
+                return
+
+        return StreamingResponse(
+            frame_stream(),
+            media_type="multipart/x-mixed-replace; boundary=frame",
+        )
+
+    @app.websocket("/ws/state")
+    async def ws_state(websocket: WebSocket) -> None:
+        await websocket.accept()
+        try:
+            while True:
+                await websocket.send_json(active_pipeline.get_snapshot().to_dict())
+                await asyncio.sleep(0.5)
+        except WebSocketDisconnect:
+            return
+        except Exception as exc:
+            logger.debug("WebSocket 连接关闭: %s", exc)
+
+    return app
