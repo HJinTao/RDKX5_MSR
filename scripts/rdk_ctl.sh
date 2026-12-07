@@ -65,9 +65,9 @@ case "$ACTION" in
         fi
         rm -f logs/server.pid
       else
-        pkill -TERM -f \"python -m src.main\" 2>/dev/null || true
+        pkill -TERM -f \"[p]ython -m src.main\" 2>/dev/null || true
         for _ in 1 2 3 4 5 6 7 8; do
-          pgrep -f \"python -m src.main\" >/dev/null 2>&1 || break
+          pgrep -f \"[p]ython -m src.main\" >/dev/null 2>&1 || break
           sleep 0.5
         done
       fi
@@ -106,7 +106,7 @@ case "$ACTION" in
         rm -f logs/server.pid
         sleep 1
       fi
-      pkill -TERM -f \"python -m src.main\" 2>/dev/null || true
+      pkill -TERM -f \"[p]ython -m src.main\" 2>/dev/null || true
       sed -e \"s|__USER__|\${CUR_USER}|g\" -e \"s|__WORKDIR__|\${WORKDIR}|g\" \
         scripts/systemd/${SERVICE_NAME} | sudo -n tee /etc/systemd/system/${SERVICE_NAME} >/dev/null
       sudo -n systemctl daemon-reload
