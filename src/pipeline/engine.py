@@ -78,16 +78,33 @@ class AnalysisPipeline:
         self._frame_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
+        self._latest_annotated: np.ndarray | None = None
+        self._frame_seq: int = 0
+        self._encoded_seq: int = -1
         self._latest_jpeg: bytes | None = None
+        self._cached_videos: list[str] | None = None
+        self._cached_videos_ts: float = 0.0
         self._fps: float = 0.0
         self._running = False
+
+    @property
+    def tts_clips_dir(self) -> Path:
+        return self._tts._clips_dir
 
     def _resolve_demo_dir(self) -> Path:
         raw = Path(self._cfg.capture.demo_video_dir)
         return raw if raw.is_absolute() else (PROJECT_ROOT / raw)
 
-    def list_demo_videos(self) -> list[str]:
-        """列出本地演示视频包目录下所有可用的视频文件名（按字典序）。"""
+    def list_demo_videos(self, *, force_refresh: bool = False) -> list[str]:
+        """列出本地演示视频包目录下所有可用的视频文件名（带轻量缓存减少 SD 卡扫描）。"""
+        now_mono = time.monotonic()
+        if (
+            not force_refresh
+            and self._cached_videos is not None
+            and (now_mono - self._cached_videos_ts) < 5.0
+        ):
+            return list(self._cached_videos)
+
         demo_dir = self._resolve_demo_dir()
         names: list[str] = []
         if demo_dir.is_dir():
@@ -99,10 +116,13 @@ class AnalysisPipeline:
             configured = Path(self._cfg.capture.video_path)
             if configured.is_file() and configured.name not in names:
                 names.insert(0, configured.name)
-        return names
+
+        self._cached_videos = names
+        self._cached_videos_ts = now_mono
+        return list(names)
 
     def _resolve_video_path(self, video_name: str | None) -> tuple[str, Path]:
-        available = self.list_demo_videos()
+        available = self.list_demo_videos(force_refresh=True)
         if not available:
             raise ValueError(
                 "未发现演示视频文件，请先运行 ./scripts/demo_video.sh 录制或放入 data/demo_videos/ 目录。"
@@ -260,11 +280,11 @@ class AnalysisPipeline:
             "source_name": self._source.source_name,
             "backend_name": self._active_backend.backend_name,
             "active_video": self._active_video,
-            "available_videos": self.list_demo_videos(),
+            "available_videos": self.list_demo_videos(force_refresh=True),
         }
 
     def _run_loop(self) -> None:
-        target_fps = max(5, min(self._cfg.capture.fps, 25))
+        target_fps = max(5, min(self._cfg.capture.fps, 30))
         frame_interval = 1.0 / target_fps
         ema_fps = float(target_fps)
         last_tick = time.perf_counter()
@@ -274,12 +294,26 @@ class AnalysisPipeline:
             loop_start = time.perf_counter()
             with self._io_lock:
                 ok, frame = self._source.read()
+                looped = (
+                    self._source.consume_looped()
+                    if isinstance(self._source, OpenCVFrameSource)
+                    else False
+                )
                 active_backend = self._active_backend
+                input_mode = self._input_mode
 
             if not ok or frame is None:
-                logger.warning("读取视频帧失败，等待 0.3 秒后重试...")
-                self._stop_event.wait(0.3)
+                logger.warning("读取视频帧失败，正在快速重试...")
+                self._stop_event.wait(0.05)
                 continue
+
+            if looped:
+                active_backend.reset_calibration()
+                self._wellness.reset_window()
+                logger.debug("演示视频已循环回片头，自动重置基线与滑窗统计。")
+
+            if input_mode == "camera" and self._cfg.capture.mirror_camera:
+                frame = cv2.flip(frame, 1)
 
             result = active_backend.infer(frame)
             self._wellness.update(result)
@@ -300,10 +334,9 @@ class AnalysisPipeline:
                 )
 
             annotated = self._draw_overlay(frame, result, ema_fps)
-            encode_ok, buf = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
-            if encode_ok:
-                with self._frame_lock:
-                    self._latest_jpeg = buf.tobytes()
+            with self._frame_lock:
+                self._latest_annotated = annotated
+                self._frame_seq += 1
 
             elapsed = time.perf_counter() - loop_start
             sleep_time = frame_interval - elapsed
@@ -371,14 +404,36 @@ class AnalysisPipeline:
 
         return canvas
 
+    def get_latest_jpeg_with_seq(self) -> tuple[int, bytes | None]:
+        """按需编码并获取最新帧序号与 JPEG 字节流（无客户端拉流时不消耗 JPEG 编码 CPU）。"""
+        with self._frame_lock:
+            if self._latest_annotated is None:
+                return self._frame_seq, self._latest_jpeg
+            if self._encoded_seq != self._frame_seq or self._latest_jpeg is None:
+                encode_ok, buf = cv2.imencode(
+                    ".jpg",
+                    self._latest_annotated,
+                    [int(cv2.IMWRITE_JPEG_QUALITY), 82],
+                )
+                if encode_ok:
+                    self._latest_jpeg = buf.tobytes()
+                    self._encoded_seq = self._frame_seq
+            return self._frame_seq, self._latest_jpeg
+
     def get_latest_jpeg(self) -> bytes | None:
         """获取最新一帧编码后的 JPEG 字节流。"""
-        with self._frame_lock:
-            return self._latest_jpeg
+        return self.get_latest_jpeg_with_seq()[1]
 
     def get_snapshot(self) -> WellnessSnapshot:
         """获取最新实时健康状态快照。"""
-        tts_enabled, tts_backend, voice_event_id, voice_event_text = self._tts.get_voice_state()
+        (
+            tts_enabled,
+            tts_backend,
+            voice_event_id,
+            voice_event_text,
+            voice_key,
+            voice_local_played,
+        ) = self._tts.get_voice_state()
         return self._wellness.build_snapshot(
             fps=self._fps,
             source_name=self._source.source_name,
@@ -391,6 +446,8 @@ class AnalysisPipeline:
             tts_backend=tts_backend,
             voice_event_id=voice_event_id,
             voice_event_text=voice_event_text,
+            voice_key=voice_key,
+            voice_local_played=voice_local_played,
         )
 
     def generate_report(self) -> HealthReport:
@@ -398,8 +455,10 @@ class AnalysisPipeline:
         return self._wellness.generate_report(wellness_cfg=self._cfg.wellness)
 
     def set_demo_scenario(self, scenario: str) -> str:
-        """切换模拟演示场景（仅模拟后端有效）。"""
+        """切换模拟演示场景（仅模拟后端有效，手动切具体场景时立即刷新状态卡）。"""
         self._active_backend.set_scenario(scenario)
+        if scenario.strip().lower() != "auto":
+            self._wellness.reset_short_term()
         logger.info("切换演示场景为: %s", scenario)
         return self._active_backend.get_scenario()
 
@@ -414,11 +473,18 @@ class AnalysisPipeline:
     def speak_advice_now(self, custom_text: str | None = None) -> dict[str, Any]:
         """手动立即播报当前养生语音提醒。"""
         snap = self.get_snapshot()
-        text = (custom_text or "").strip() or snap.advice.voice_text
-        event_id = self._tts.speak_now(text)
+        raw_custom = (custom_text or "").strip()
+        text = raw_custom or snap.advice.voice_text
+        vkey = (
+            "" if (raw_custom and raw_custom != snap.advice.voice_text) else snap.advice.voice_key
+        )
+        event_id = self._tts.speak_now(text, voice_key=vkey)
+        _, _, _, _, resolved_key, local_played = self._tts.get_voice_state()
         return {
             "voice_event_id": event_id,
             "voice_text": text,
+            "voice_key": resolved_key,
+            "voice_local_played": local_played,
             "tts_backend": self._tts.backend_name,
         }
 

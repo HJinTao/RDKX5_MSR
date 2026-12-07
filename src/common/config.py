@@ -26,6 +26,9 @@ class CaptureConfig:
     width: int = 640
     height: int = 480
     fps: int = 30
+    sensor_width: int = 1632
+    sensor_height: int = 1232
+    mirror_camera: bool = True
 
 
 @dataclass
@@ -138,6 +141,12 @@ def load_config(
             width=int(cap_sec.get("width", 640)),
             height=int(cap_sec.get("height", 480)),
             fps=int(cap_sec.get("fps", 30)),
+            sensor_width=int(os.getenv("RDK_SENSOR_WIDTH", cap_sec.get("sensor_width", 1632))),
+            sensor_height=int(os.getenv("RDK_SENSOR_HEIGHT", cap_sec.get("sensor_height", 1232))),
+            mirror_camera=str(
+                os.getenv("RDK_MIRROR_CAMERA", cap_sec.get("mirror_camera", True))
+            ).lower()
+            in {"1", "true", "yes", "on"},
         ),
         runtime=RuntimeConfig(
             backend=str(os.getenv("RDK_BACKEND", rt_sec.get("backend", "mock"))),

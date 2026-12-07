@@ -57,6 +57,9 @@ class _BaselineProfile:
     brow_eye_height: float = 0.22
     lip_thickness: float = 0.28
     mouth_corner_lift: float = 0.0
+    iod: float = 60.0
+    head_pitch: float = 0.0
+    head_roll: float = 0.0
 
 
 class TemporalMicroAnalyzer:
@@ -83,11 +86,15 @@ class TemporalMicroAnalyzer:
         self._yawn_timestamps: deque[float] = deque(maxlen=60)
         self._micro_events: deque[MicroExpressionEvent] = deque(maxlen=120)
 
-        # 闭眼与哈欠持续状态
+        # 闭眼、哈欠与坐姿视距持续状态
         self._eye_closed_since: float | None = None
         self._micro_sleep_emitted = False
         self._yawn_since: float | None = None
         self._yawn_emitted = False
+        self._too_close_since: float | None = None
+        self._too_close_emitted = False
+        self._bad_posture_since: float | None = None
+        self._bad_posture_emitted = False
 
         # 上一帧头部姿态（用于过滤剧烈转头导致的几何假脉冲）
         self._prev_pitch: float | None = None
@@ -123,16 +130,21 @@ class TemporalMicroAnalyzer:
         self._micro_events.clear()
         self._eye_closed_since = None
         self._yawn_since = None
+        self._too_close_since = None
+        self._too_close_emitted = False
+        self._bad_posture_since = None
+        self._bad_posture_emitted = False
         self._ema_scores = None
         self._ema_fatigue = None
 
     def _update_calibration(self, geom: GeometricFeatures) -> None:
         if self._calibrated:
             return
-        # 仅采集正脸、睁眼、未大张嘴的自然帧进入基线样本
+        # 仅采集正脸、自然坐姿、睁眼、未大张嘴的自然帧进入基线样本
         if (
             abs(geom.head_yaw) <= 28.0
             and abs(geom.head_pitch) <= 28.0
+            and abs(geom.head_roll) <= 22.0
             and geom.ear >= 0.14
             and geom.mar <= 0.42
         ):
@@ -148,6 +160,9 @@ class TemporalMicroAnalyzer:
                 mouth_corner_lift=float(
                     np.median([s.mouth_corner_lift for s in self._calib_samples])
                 ),
+                iod=float(np.median([s.iod for s in self._calib_samples])),
+                head_pitch=float(np.median([s.head_pitch for s in self._calib_samples])),
+                head_roll=float(np.median([s.head_roll for s in self._calib_samples])),
             )
 
         if len(self._calib_samples) >= self._calibration_target:
@@ -269,6 +284,71 @@ class TemporalMicroAnalyzer:
             self._yawn_since = None
             self._yawn_emitted = False
 
+        # 3.5 相对个人静息基线的视距（凑屏过近）与坐姿（持续低头/歪头）检测
+        distance_ratio = geom.iod / max(12.0, self._baseline.iod)
+        delta_pitch = geom.head_pitch - self._baseline.head_pitch
+        delta_roll = abs(geom.head_roll - self._baseline.head_roll)
+
+        too_close_active = False
+        bad_posture_active = False
+        if len(self._calib_samples) >= 5 and abs(geom.head_yaw) <= 28.0:
+            if distance_ratio >= 1.35:
+                if self._too_close_since is None:
+                    self._too_close_since = timestamp
+                    self._too_close_emitted = False
+                close_dur = timestamp - self._too_close_since
+                if close_dur >= 1.1:
+                    too_close_active = True
+                    if not self._too_close_emitted:
+                        self._too_close_emitted = True
+                        ev = self._make_event(
+                            timestamp,
+                            "too_close",
+                            "距离屏幕过近",
+                            int(close_dur * 1000),
+                            min(1.0, (distance_ratio - 1.25) / 0.45),
+                        )
+                        self._micro_events.append(ev)
+                        if emitted_event is None:
+                            emitted_event = ev
+            else:
+                self._too_close_since = None
+                self._too_close_emitted = False
+
+            if delta_pitch <= -13.0 or delta_roll >= 15.0:
+                if self._bad_posture_since is None:
+                    self._bad_posture_since = timestamp
+                    self._bad_posture_emitted = False
+                posture_dur = timestamp - self._bad_posture_since
+                if posture_dur >= 1.4:
+                    bad_posture_active = True
+                    if not self._bad_posture_emitted:
+                        self._bad_posture_emitted = True
+                        label = "持续低头" if delta_pitch <= -13.0 else "歪头偏斜"
+                        ev = self._make_event(
+                            timestamp,
+                            "bad_posture",
+                            label,
+                            int(posture_dur * 1000),
+                            min(1.0, max(abs(delta_pitch), delta_roll) / 28.0),
+                        )
+                        self._micro_events.append(ev)
+                        if emitted_event is None:
+                            emitted_event = ev
+            else:
+                self._bad_posture_since = None
+                self._bad_posture_emitted = False
+        else:
+            self._too_close_since = None
+            self._bad_posture_since = None
+
+        if too_close_active:
+            posture_status = "凑屏过近"
+        elif bad_posture_active:
+            posture_status = "低头偏斜" if delta_roll >= 15.0 else "持续低头"
+        else:
+            posture_status = "端正自然"
+
         # 4. 相对个人基线的 FACS 微动作强度（0 ~ 1）
         brow_dist_drop = max(
             0.0,
@@ -363,7 +443,11 @@ class TemporalMicroAnalyzer:
         yawn_bonus = min(38.0, len(self._yawn_timestamps) * 20.0)
         if self._yawn_since is not None and (timestamp - self._yawn_since) >= 0.8:
             yawn_bonus = max(yawn_bonus, 35.0)
-        head_nod_bonus = 14.0 if geom.head_pitch < -16.0 else 0.0
+        head_nod_bonus = (
+            16.0
+            if delta_pitch <= -13.0
+            else (10.0 if (too_close_active or bad_posture_active) else 0.0)
+        )
         blink_abnormal = (
             10.0 if (total_eye_frames > 60 and (blink_rate < 6.0 or blink_rate > 28.0)) else 0.0
         )
@@ -445,6 +529,8 @@ class TemporalMicroAnalyzer:
             lip_tension=lip_tension,
             perclos=perclos,
             yawn_active=self._yawn_since is not None and (timestamp - self._yawn_since) >= 0.8,
+            too_close_active=too_close_active,
+            bad_posture_active=bad_posture_active,
             smile_lift=smile_lift,
         )
 
@@ -458,11 +544,14 @@ class TemporalMicroAnalyzer:
             lip_tension=round(lip_tension, 3),
             head_pitch=geom.head_pitch,
             head_yaw=geom.head_yaw,
+            head_roll=geom.head_roll,
             valence=round(val_clamped, 3),
             arousal=round(aro_clamped, 3),
             micro_events_per_min=len(self._micro_events),
             calibrated=self._calibrated,
             calibration_progress=self.calibration_progress,
+            distance_ratio=round(distance_ratio, 2),
+            posture_status=posture_status,
         )
 
         return smoothed_scores, dominant, smoothed_fatigue, micro_tag, physio, emitted_event
@@ -476,12 +565,18 @@ class TemporalMicroAnalyzer:
         lip_tension: float,
         perclos: float,
         yawn_active: bool,
+        too_close_active: bool,
+        bad_posture_active: bool,
         smile_lift: float,
     ) -> str:
         if emitted_event is not None:
             return f"{emitted_event.label_cn} ({emitted_event.duration_ms}ms)"
         if yawn_active:
             return "张口打哈欠"
+        if too_close_active:
+            return "距离屏幕过近 · 请后仰护眼"
+        if bad_posture_active:
+            return "持续低头歪头 · 注意颈椎放松"
         if perclos >= 0.22 or dominant == "fatigued":
             return "眼睑轻垂 · 眨眼放缓"
         if brow_tension >= 0.35 or dominant == "tense":

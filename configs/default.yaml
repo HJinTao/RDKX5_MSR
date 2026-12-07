@@ -15,6 +15,11 @@ capture:
   width: 640
   height: 480
   fps: 30
+  # MIPI 传感器硬件采集档位（推荐 IMX219 黄金超采档 1632x1232：满 4:3 广视野+低频稳态防掉线；填 0 则由驱动自动选择）
+  sensor_width: 1632
+  sensor_height: 1232
+  # 实景摄像头（MIPI/USB）是否开启“照镜子”水平镜像（演示视频与模拟画面不翻转）
+  mirror_camera: true
 
 runtime:
   # 可选值: auto | bpu | onnx | mock（auto 按 RDK X5 BPU -> ONNX -> Mock 顺序优雅降级）

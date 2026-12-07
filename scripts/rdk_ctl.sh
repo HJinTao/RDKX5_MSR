@@ -53,12 +53,23 @@ case "$ACTION" in
         PID=\$(cat logs/server.pid)
         if kill -0 \"\$PID\" 2>/dev/null; then
           kill -TERM \"\$PID\"
-          sleep 1
-          echo \"已发送优雅停止信号 (PID=\$PID)\"
+          for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            kill -0 \"\$PID\" 2>/dev/null || break
+            sleep 0.5
+          done
+          if kill -0 \"\$PID\" 2>/dev/null; then
+            kill -KILL \"\$PID\" 2>/dev/null || true
+            sleep 0.5
+          fi
+          echo \"已发送优雅停止信号并确认释放硬件 (PID=\$PID)\"
         fi
         rm -f logs/server.pid
       else
         pkill -TERM -f \"python -m src.main\" 2>/dev/null || true
+        for _ in 1 2 3 4 5 6 7 8; do
+          pgrep -f \"python -m src.main\" >/dev/null 2>&1 || break
+          sleep 0.5
+        done
       fi
     '"
     ;;

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from collections import deque
@@ -21,9 +22,13 @@ from src.common.models import (
     WellnessSnapshot,
 )
 from src.wellness.llm_client import SanitizedStatsPayload, polish_report_with_llm
-from src.wellness.rules import evaluate_offline_advice
+from src.wellness.rules import build_standby_advice, evaluate_offline_advice
 
 MAX_TIMELINE_POINTS = 40
+# 实时健康分指数时间衰减常数（秒）：兼顾静坐平稳（±3分）与答辩现场做动作 2~3 秒敏捷响应
+SCORE_DECAY_TAU_SECONDS = 3.2
+# 无人入镜超过该秒数后，实时卡片自动回到清爽待机态，不再挂着离开前的旧预警
+NO_FACE_STANDBY_SECONDS = 3.0
 
 
 class WellnessEngine:
@@ -44,6 +49,14 @@ class WellnessEngine:
         """清空近期微表情事件缓存（重新校准基线时调用）。"""
         with self._lock:
             self._micro_events.clear()
+
+    def reset_short_term(self) -> None:
+        """切换模拟场景时清空前序残留样本（保留趋势折线），使右侧处方卡立即响应。"""
+        with self._lock:
+            self._samples.clear()
+            self._micro_events.clear()
+            self._latest_result = None
+            self._latest_physio = PhysioMetrics()
 
     def reset_window(self) -> None:
         """清空滑动窗口统计与趋势缓存（切换输入源时调用）。"""
@@ -70,7 +83,9 @@ class WellnessEngine:
                 self._prune_expired_locked(result.timestamp)
 
                 if result.timestamp - self._last_timeline_ts >= 1.5:
-                    wellness, stress, fatigue, dominant = self._compute_metrics_locked()
+                    wellness, stress, fatigue, dominant = self._compute_metrics_locked(
+                        result.timestamp
+                    )
                     self._timeline.append(
                         TimelinePoint(
                             timestamp=result.timestamp,
@@ -87,25 +102,32 @@ class WellnessEngine:
 
     def _prune_expired_locked(self, now_ts: float) -> None:
         cutoff = now_ts - self._window_seconds
-        while len(self._samples) > 1 and self._samples[0].timestamp < cutoff:
+        while self._samples and self._samples[0].timestamp < cutoff:
             self._samples.popleft()
 
-    def _compute_metrics_locked(self) -> tuple[int, int, int, str]:
+    def _compute_metrics_locked(self, ref_ts: float | None = None) -> tuple[int, int, int, str]:
         if not self._samples:
             return 85, 20, 15, "calm"
 
-        # 越近的帧权重略高，让仪表盘响应更敏锐同时保持平滑
-        n = len(self._samples)
+        # 采用基于时间的指数衰减权重：近 3~5 秒动作快速主导状态切换，同时约 80 帧有效平滑抑制抖动
+        anchor_ts = (
+            self._samples[-1].timestamp
+            if ref_ts is None
+            else max(ref_ts, self._samples[-1].timestamp)
+        )
         weight_sum = 0.0
         emo_acc = {emo: 0.0 for emo in CANONICAL_EMOTIONS}
         fatigue_acc = 0.0
 
-        for idx, sample in enumerate(self._samples):
-            w = 0.5 + 0.5 * ((idx + 1) / n)
+        for sample in self._samples:
+            age = max(0.0, anchor_ts - sample.timestamp)
+            w = math.exp(-age / SCORE_DECAY_TAU_SECONDS)
             weight_sum += w
             for emo in CANONICAL_EMOTIONS:
                 emo_acc[emo] += sample.emotion_scores.get(emo, 0.0) * w
             fatigue_acc += sample.fatigue_score * w
+
+        weight_sum = max(weight_sum, 1e-6)
 
         avg_emo = {emo: emo_acc[emo] / weight_sum for emo in CANONICAL_EMOTIONS}
         dominant = max(avg_emo, key=lambda k: avg_emo[k])
@@ -170,29 +192,48 @@ class WellnessEngine:
         tts_backend: str = "browser",
         voice_event_id: int = 0,
         voice_event_text: str = "",
+        voice_key: str = "",
+        voice_local_played: bool = False,
     ) -> WellnessSnapshot:
         """构建当前完整的健康快照，供看板 HTTP/WebSocket 直接消费。"""
         with self._lock:
             now_ts = time.time()
             self._prune_expired_locked(now_ts)
             latest = self._latest_result or (self._samples[-1] if self._samples else None)
-            wellness, stress, fatigue, dominant = self._compute_metrics_locked()
+            face_detected = latest.face_detected if latest else False
+            no_recent_face = (not face_detected) and (
+                not self._samples
+                or (now_ts - self._samples[-1].timestamp) >= NO_FACE_STANDBY_SECONDS
+            )
+
+            if no_recent_face:
+                wellness, stress, fatigue, dominant = 85, 20, 15, "calm"
+                physio = PhysioMetrics(
+                    calibrated=self._latest_physio.calibrated,
+                    calibration_progress=self._latest_physio.calibration_progress,
+                )
+            else:
+                wellness, stress, fatigue, dominant = self._compute_metrics_locked(now_ts)
+                physio = self._latest_physio
+
             dist = self._compute_distribution_locked()
             micro_tag = latest.micro_expression_tag if latest else "等待人脸入镜"
-            face_detected = latest.face_detected if latest else False
             infer_ms = latest.inference_ms if latest else 0.0
             timeline = list(self._timeline)
             sample_count = len(self._samples)
-            physio = self._latest_physio
             recent_events = list(reversed(self._micro_events))[:6]
 
-        advice = evaluate_offline_advice(
-            wellness_score=wellness,
-            stress_score=stress,
-            fatigue_score=fatigue,
-            dominant_emotion=dominant,
-            micro_expression_tag=micro_tag,
-        )
+        if no_recent_face:
+            advice = build_standby_advice()
+        else:
+            advice = evaluate_offline_advice(
+                wellness_score=wellness,
+                stress_score=stress,
+                fatigue_score=fatigue,
+                dominant_emotion=dominant,
+                micro_expression_tag=micro_tag,
+                posture_status=physio.posture_status,
+            )
 
         return WellnessSnapshot(
             timestamp=now_ts,
@@ -225,6 +266,8 @@ class WellnessEngine:
             tts_backend=tts_backend,
             voice_event_id=voice_event_id,
             voice_event_text=voice_event_text,
+            voice_key=voice_key,
+            voice_local_played=voice_local_played,
         )
 
     def generate_report(
@@ -252,6 +295,7 @@ class WellnessEngine:
             fatigue_score=fatigue,
             dominant_emotion=dominant,
             micro_expression_tag=micro_tag,
+            posture_status=physio.posture_status,
         )
         sorted_emos = sorted(dist.items(), key=lambda kv: kv[1], reverse=True)
         top_desc = "、".join(
@@ -266,9 +310,9 @@ class WellnessEngine:
         ]
         if physio.ear > 0.0:
             findings.append(
-                f"生理微动作指标：闭眼占比 PERCLOS {physio.perclos * 100:.1f}%、"
+                f"生理与体态指标：闭眼占比 PERCLOS {physio.perclos * 100:.1f}%、"
                 f"眨眼节律 {physio.blink_rate:.0f} 次/分、打哈欠 {physio.yawn_count} 次、"
-                f"瞬态微表情闪现 {physio.micro_events_per_min} 次/分。"
+                f"瞬态微动作 {physio.micro_events_per_min} 次/分、视距与坐姿「{physio.posture_status}」。"
             )
 
         effective_duration = min(duration, self._window_seconds)

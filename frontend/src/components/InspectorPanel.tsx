@@ -43,6 +43,8 @@ export function InspectorPanel({
   const stress = snapshot?.stress_score ?? 20;
   const fatigue = snapshot?.fatigue_score ?? 15;
   const advice = snapshot?.advice;
+  const isStandby = Boolean(snapshot && !snapshot.face_detected && advice?.badge === "等待入镜");
+  const hasReading = Boolean(snapshot && !isStandby);
   const level: AdviceLevel = advice?.level ?? "good";
   const physio = snapshot?.physio;
   const distEntries = Object.entries(snapshot?.emotion_distribution ?? {});
@@ -90,14 +92,18 @@ export function InspectorPanel({
               <div className="flex items-baseline justify-between">
                 <div className="flex items-baseline gap-2.5">
                   <span className="num text-[44px] font-semibold leading-none tracking-[-0.03em] text-[var(--ink-1)]">
-                    {snapshot ? wellness : "--"}
+                    {hasReading ? wellness : "--"}
                   </span>
                   <span className="text-[13px] text-[var(--ink-3)]">综合健康分</span>
                 </div>
                 <span
-                  className={`rounded-md px-2.5 py-1 text-[12px] font-medium ${LEVEL_STYLES[level].bg} ${LEVEL_STYLES[level].text}`}
+                  className={`rounded-md px-2.5 py-1 text-[12px] font-medium ${
+                    isStandby
+                      ? "bg-[var(--bg-subtle)] text-[var(--ink-2)]"
+                      : `${LEVEL_STYLES[level].bg} ${LEVEL_STYLES[level].text}`
+                  }`}
                 >
-                  {advice?.badge ?? "等待样本"}
+                  {advice?.badge ?? "等待入镜"}
                 </span>
               </div>
 
@@ -106,13 +112,13 @@ export function InspectorPanel({
                   <div className="flex items-baseline justify-between text-[12.5px]">
                     <span className="text-[var(--ink-2)]">情绪压力</span>
                     <span className="num font-semibold text-[var(--ink-1)]">
-                      {snapshot ? stress : "--"}
+                      {hasReading ? stress : "--"}
                     </span>
                   </div>
                   <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
                     <div
                       className="bar-transition h-full rounded-full bg-[var(--amber)]"
-                      style={{ width: `${stress}%` }}
+                      style={{ width: `${hasReading ? stress : 0}%` }}
                     />
                   </div>
                 </div>
@@ -121,13 +127,13 @@ export function InspectorPanel({
                   <div className="flex items-baseline justify-between text-[12.5px]">
                     <span className="text-[var(--ink-2)]">用眼疲劳</span>
                     <span className="num font-semibold text-[var(--ink-1)]">
-                      {snapshot ? fatigue : "--"}
+                      {hasReading ? fatigue : "--"}
                     </span>
                   </div>
                   <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
                     <div
                       className="bar-transition h-full rounded-full bg-[var(--red)]"
-                      style={{ width: `${fatigue}%` }}
+                      style={{ width: `${hasReading ? fatigue : 0}%` }}
                     />
                   </div>
                 </div>
@@ -255,9 +261,15 @@ export function InspectorPanel({
                   </dd>
                 </div>
                 <div className="flex items-baseline justify-between">
-                  <dt className="text-[var(--ink-2)]">有效分析帧</dt>
-                  <dd className="num font-semibold text-[var(--ink-1)]">
-                    {snapshot?.sample_count ?? 0}
+                  <dt className="text-[var(--ink-2)]">视距与坐姿</dt>
+                  <dd
+                    className={`font-semibold ${
+                      physio?.posture_status && physio.posture_status !== "端正自然"
+                        ? "text-[var(--amber)]"
+                        : "text-[var(--pine)]"
+                    }`}
+                  >
+                    {snapshot?.face_detected ? (physio?.posture_status ?? "端正自然") : "待机"}
                   </dd>
                 </div>
               </dl>

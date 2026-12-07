@@ -53,11 +53,14 @@ class PhysioMetrics:
     lip_tension: float = 0.0
     head_pitch: float = 0.0
     head_yaw: float = 0.0
+    head_roll: float = 0.0
     valence: float = 0.0
     arousal: float = 0.0
     micro_events_per_min: int = 0
     calibrated: bool = False
     calibration_progress: float = 0.0
+    distance_ratio: float = 1.0
+    posture_status: str = "端正自然"
 
 
 @dataclass
@@ -102,6 +105,7 @@ class AdviceCard:
     actions: list[str]
     tcm_tip: str
     voice_text: str
+    voice_key: str = "calm_good"
 
 
 @dataclass
@@ -139,6 +143,8 @@ class WellnessSnapshot:
     tts_backend: str = "browser"
     voice_event_id: int = 0
     voice_event_text: str = ""
+    voice_key: str = ""
+    voice_local_played: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """转换为可直接 JSON 序列化的字典。"""

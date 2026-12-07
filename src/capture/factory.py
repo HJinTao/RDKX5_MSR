@@ -51,6 +51,8 @@ def create_frame_source(
             width=cfg.width,
             height=cfg.height,
             fps=cfg.fps,
+            sensor_width=cfg.sensor_width,
+            sensor_height=cfg.sensor_height,
         )
         try:
             mipi.open()

@@ -74,6 +74,21 @@ if [[ "${DRY_RUN}" == false && "${SKIP_WEB}" == false ]]; then
   ensure_frontend_dist
 fi
 
+# 自动合成轻量离线中文语音提示包（存于 data/tts_clips/，不入 Git）
+ensure_tts_clips() {
+  local py_bin="${PROJECT_ROOT}/.venv/bin/python"
+  if [[ ! -x "${py_bin}" ]]; then
+    py_bin="python3"
+  fi
+  if command -v "${py_bin}" >/dev/null 2>&1; then
+    "${py_bin}" "${PROJECT_ROOT}/scripts/generate_tts_assets.py" || true
+  fi
+}
+
+if [[ "${DRY_RUN}" == false ]]; then
+  ensure_tts_clips
+fi
+
 RSYNC_ARGS=(
   -avz
   --delete
@@ -115,6 +130,18 @@ else
 fi
 
 rsync "${RSYNC_ARGS[@]}" "${PROJECT_ROOT}/" "${REMOTE_HOST}:${REMOTE_DIR}/"
+
+TTS_SRC="${PROJECT_ROOT}/data/tts_clips/"
+if [[ -d "${TTS_SRC}" ]]; then
+  TTS_RSYNC=(-avz --delete --human-readable --exclude=".DS_Store")
+  if [[ "${DRY_RUN}" == true ]]; then
+    TTS_RSYNC+=(--dry-run)
+  else
+    ssh -o ConnectTimeout=5 "${REMOTE_HOST}" "mkdir -p ${REMOTE_DIR}/data/tts_clips"
+  fi
+  echo "[离线语音包同步] ${TTS_SRC} -> ${REMOTE_HOST}:${REMOTE_DIR}/data/tts_clips/"
+  rsync "${TTS_RSYNC[@]}" "${TTS_SRC}" "${REMOTE_HOST}:${REMOTE_DIR}/data/tts_clips/"
+fi
 
 if [[ "${WITH_DEMOS}" == true ]]; then
   DEMO_SRC="${PROJECT_ROOT}/data/demo_videos/"

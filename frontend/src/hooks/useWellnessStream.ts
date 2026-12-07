@@ -6,12 +6,32 @@ import type {
   WellnessSnapshot,
 } from "../types/wellness";
 
-function speakInBrowser(text: string) {
+let activeAudio: HTMLAudioElement | null = null;
+
+function stopBrowserVoice() {
+  if (activeAudio) {
+    try {
+      activeAudio.pause();
+      activeAudio.currentTime = 0;
+    } catch {
+      // 忽略旧音频句柄清理异常
+    }
+    activeAudio = null;
+  }
+  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // 忽略精简浏览器环境异常
+    }
+  }
+}
+
+function speakWithWebSpeech(text: string) {
   if (!text || typeof window === "undefined" || !("speechSynthesis" in window)) {
     return;
   }
   try {
-    window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = "zh-CN";
     utter.rate = 0.96;
@@ -19,6 +39,34 @@ function speakInBrowser(text: string) {
   } catch {
     // 兼容无本地语音引擎的精简浏览器环境
   }
+}
+
+function playBrowserVoice(text: string, voiceKey?: string) {
+  if (!text) return;
+  stopBrowserVoice();
+
+  if (voiceKey && typeof Audio !== "undefined") {
+    try {
+      const audio = new Audio(`/api/tts/audio/${encodeURIComponent(voiceKey)}`);
+      activeAudio = audio;
+      audio.onended = () => {
+        if (activeAudio === audio) {
+          activeAudio = null;
+        }
+      };
+      void audio.play().catch(() => {
+        if (activeAudio === audio) {
+          activeAudio = null;
+        }
+        speakWithWebSpeech(text);
+      });
+      return;
+    } catch {
+      activeAudio = null;
+    }
+  }
+
+  speakWithWebSpeech(text);
 }
 
 export function useWellnessStream() {
@@ -42,8 +90,8 @@ export function useWellnessStream() {
       lastVoiceEventIdRef.current = data.voice_event_id ?? 0;
     } else if ((data.voice_event_id ?? 0) > lastVoiceEventIdRef.current) {
       lastVoiceEventIdRef.current = data.voice_event_id;
-      if (data.tts_enabled && data.voice_event_text) {
-        speakInBrowser(data.voice_event_text);
+      if (data.tts_enabled && data.voice_event_text && !data.voice_local_played) {
+        playBrowserVoice(data.voice_event_text, data.voice_key);
       }
     }
     setSnapshot(data);
@@ -206,8 +254,8 @@ export function useWellnessStream() {
 
   const toggleTts = useCallback(async () => {
     const nextEnabled = !(snapshot?.tts_enabled ?? false);
-    if (!nextEnabled && typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
+    if (!nextEnabled) {
+      stopBrowserVoice();
     }
     await fetch("/api/tts", {
       method: "POST",
@@ -219,8 +267,8 @@ export function useWellnessStream() {
 
   const speakAdviceNow = useCallback(async () => {
     const text = snapshot?.advice?.voice_text ?? "";
+    const fallbackKey = snapshot?.advice?.voice_key ?? "";
     if (!text) return;
-    speakInBrowser(text);
     try {
       const res = await fetch("/api/tts/speak", {
         method: "POST",
@@ -228,15 +276,25 @@ export function useWellnessStream() {
         body: JSON.stringify({ text }),
       });
       if (res.ok) {
-        const body = (await res.json()) as { voice_event_id?: number };
+        const body = (await res.json()) as {
+          voice_event_id?: number;
+          voice_text?: string;
+          voice_key?: string;
+          voice_local_played?: boolean;
+        };
         if (typeof body.voice_event_id === "number") {
           lastVoiceEventIdRef.current = body.voice_event_id;
         }
+        if (!body.voice_local_played) {
+          playBrowserVoice(body.voice_text || text, body.voice_key ?? fallbackKey);
+        }
+        return;
       }
     } catch {
-      // 网页本地已发声，忽略网络异常
+      // 请求异常时由网页端直接兜底发声
     }
-  }, [snapshot?.advice?.voice_text]);
+    playBrowserVoice(text, fallbackKey);
+  }, [snapshot?.advice?.voice_key, snapshot?.advice?.voice_text]);
 
   return {
     snapshot,

@@ -37,15 +37,15 @@ MOUTH_LOWER_INNER = (54, 60, 57)
 # PnP 头部姿态 6 点索引：[鼻尖=86, 下巴=0, 左眼外角=35, 右眼外角=93, 左嘴角=52, 右嘴角=61]
 PNP_LANDMARK_IDS = (86, 0, 35, 93, 52, 61)
 
-# 标准 3D 通用人脸参考模型点（毫米级相对坐标）
+# 标准 3D 通用人脸参考模型点（毫米级相对坐标，对齐 OpenCV 相机右手坐标系：X 右、Y 下、Z 朝画面深处）
 MODEL_POINTS_3D = np.array(
     [
         (0.0, 0.0, 0.0),  # 鼻尖
-        (0.0, -330.0, -65.0),  # 下巴
-        (-225.0, 170.0, -135.0),  # 左眼外角
-        (225.0, 170.0, -135.0),  # 右眼外角
-        (-150.0, -150.0, -125.0),  # 左嘴角
-        (150.0, -150.0, -125.0),  # 右嘴角
+        (0.0, 330.0, 65.0),  # 下巴
+        (-225.0, -170.0, 135.0),  # 图像左眼外角
+        (225.0, -170.0, 135.0),  # 图像右眼外角
+        (-150.0, 150.0, 125.0),  # 图像左嘴角
+        (150.0, 150.0, 125.0),  # 图像右嘴角
     ],
     dtype=np.float64,
 )
@@ -97,6 +97,7 @@ class GeometricFeatures:
     head_pitch: float
     head_yaw: float
     head_roll: float
+    iod: float = 60.0
 
 
 def _box_iou(a: FaceBox, b: DetectedFace) -> float:
@@ -202,6 +203,7 @@ def align_and_crop_face(
     face: DetectedFace,
     output_size: int = 224,
     expand_ratio: float = 1.15,
+    eye_centers: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> np.ndarray:
     """根据双眼关键点温和纠偏歪头角度，并裁剪适合 EmotiEffNet 的标准人脸图。"""
     cx = 0.5 * (face.x1 + face.x2)
@@ -210,9 +212,15 @@ def align_and_crop_face(
     scale = output_size / max(1.0, side)
 
     angle_deg = 0.0
-    if face.kps is not None and face.kps.shape == (5, 2):
+    left_eye: np.ndarray | None = None
+    right_eye: np.ndarray | None = None
+    if eye_centers is not None:
+        left_eye, right_eye = eye_centers
+    elif face.kps is not None and face.kps.shape == (5, 2):
         left_eye = face.kps[0]
         right_eye = face.kps[1]
+
+    if left_eye is not None and right_eye is not None:
         dx = float(right_eye[0] - left_eye[0])
         dy = float(right_eye[1] - left_eye[1])
         if abs(dx) > 4.0:
@@ -276,7 +284,7 @@ def estimate_head_pose(
     frame_w: int,
     frame_h: int,
 ) -> tuple[float, float, float]:
-    """利用 6 个面部刚性锚点 + PnP 解算头部姿态角 (pitch, yaw, roll)，单位：度。"""
+    """利用 6 个面部刚性锚点 + PnP 解算头部姿态角 (pitch, yaw, roll)，单位：度（低头 pitch < 0，抬头 pitch > 0）。"""
     image_pts = np.array([landmarks[i] for i in PNP_LANDMARK_IDS], dtype=np.float64)
     focal = float(max(frame_w, frame_h))
     camera_matrix = np.array(
@@ -289,32 +297,46 @@ def estimate_head_pose(
     )
     dist_coeffs = np.zeros((4, 1), dtype=np.float64)
 
-    ok, rvec, _tvec = cv2.solvePnP(
+    ok, rvec, tvec = cv2.solvePnP(
         MODEL_POINTS_3D,
         image_pts,
         camera_matrix,
         dist_coeffs,
-        flags=cv2.SOLVEPNP_ITERATIVE,
+        flags=cv2.SOLVEPNP_EPNP,
     )
+    if ok:
+        ok, rvec, _tvec = cv2.solvePnP(
+            MODEL_POINTS_3D,
+            image_pts,
+            camera_matrix,
+            dist_coeffs,
+            rvec=rvec,
+            tvec=tvec,
+            useExtrinsicGuess=True,
+            flags=cv2.SOLVEPNP_ITERATIVE,
+        )
+    else:
+        ok, rvec, _tvec = cv2.solvePnP(
+            MODEL_POINTS_3D,
+            image_pts,
+            camera_matrix,
+            dist_coeffs,
+            flags=cv2.SOLVEPNP_ITERATIVE,
+        )
     if not ok:
         return 0.0, 0.0, 0.0
 
     rmat, _ = cv2.Rodrigues(rvec)
-    sy = math.sqrt(rmat[0, 0] * rmat[0, 0] + rmat[1, 0] * rmat[1, 0])
+    sy = math.hypot(rmat[2, 1], rmat[2, 2])
     if sy > 1e-6:
-        pitch = math.degrees(math.atan2(rmat[2, 1], rmat[2, 2]))
+        # OpenCV 相机系下低头绕 X 正向旋转，取负号统一约定：低头 pitch < 0，抬头 pitch > 0
+        pitch = -math.degrees(math.atan2(rmat[2, 1], rmat[2, 2]))
         yaw = math.degrees(math.atan2(-rmat[2, 0], sy))
         roll = math.degrees(math.atan2(rmat[1, 0], rmat[0, 0]))
     else:
-        pitch = math.degrees(math.atan2(-rmat[1, 2], rmat[1, 1]))
+        pitch = -math.degrees(math.atan2(-rmat[1, 2], rmat[1, 1]))
         yaw = math.degrees(math.atan2(-rmat[2, 0], sy))
         roll = 0.0
-
-    # 将 pitch 归一化到 [-90, 90] 附近（低头为负或偏大时规范化）
-    if pitch > 90.0:
-        pitch -= 180.0
-    elif pitch < -90.0:
-        pitch += 180.0
 
     return (
         round(max(-60.0, min(60.0, pitch)), 1),
@@ -379,4 +401,5 @@ def extract_geometric_features(
         head_pitch=pitch,
         head_yaw=yaw,
         head_roll=roll,
+        iod=round(iod, 2),
     )

@@ -15,6 +15,8 @@ import numpy as np
 from src.common.config import RuntimeConfig
 from src.common.models import CANONICAL_EMOTIONS, ExpressionResult, FaceBox, PhysioMetrics
 from src.pipeline.face_geometry import (
+    LEFT_EYE_6,
+    RIGHT_EYE_6,
     DetectedFace,
     align_and_crop_face,
     extract_geometric_features,
@@ -202,9 +204,11 @@ class CascadeExpressionBackend(InferenceBackend):
         self._last_face: DetectedFace | None = None
         self._last_box: FaceBox | None = None
         self._miss_count = 0
+        self._last_seen_ts: float | None = None
 
     def reset_calibration(self) -> None:
         self._analyzer.reset_calibration()
+        self._last_seen_ts = None
         logger.info("已重置个人静息基线，将重新采集自然基线。")
 
     @abstractmethod
@@ -263,6 +267,11 @@ class CascadeExpressionBackend(InferenceBackend):
 
         face = self._detect_primary_face(frame)
         if face is None:
+            # 无人入镜连续满 3 秒时自动重置个人基线，方便答辩现场评委换座后自动校准
+            if self._last_seen_ts is not None and (now_ts - self._last_seen_ts) >= 3.0:
+                self._analyzer.reset_calibration()
+                self._last_seen_ts = None
+                logger.info("检测到人员离开超过 3 秒，已自动重置基线等待下一位体验者入镜。")
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             empty_scores = {emo: (1.0 if emo == "calm" else 0.0) for emo in CANONICAL_EMOTIONS}
             return ExpressionResult(
@@ -283,15 +292,24 @@ class CascadeExpressionBackend(InferenceBackend):
                 micro_event=None,
             )
 
+        self._last_seen_ts = now_ts
+
         # 环节 2：106 关键点回归 + 几何微动作/生理疲劳特征
         lmk_crop, affine_m = prepare_landmark_crop(frame, face, output_size=192)
         raw_lmk = self._run_landmark(lmk_crop)
         landmarks_106 = map_landmarks_back(raw_lmk, affine_m, input_size=192)
         geom = extract_geometric_features(landmarks_106, frame_w=w, frame_h=h)
+        left_eye_c = np.mean(landmarks_106[list(LEFT_EYE_6)], axis=0)
+        right_eye_c = np.mean(landmarks_106[list(RIGHT_EYE_6)], axis=0)
 
-        # 利用 106 关键点反推更紧致平滑的人脸框，用于中间跳帧时防飘移
+        # 利用 106 关键点反推更紧致平滑的人脸框与实时眼部锚点，用于中间跳帧时防飘移
         lx_min, ly_min = np.min(landmarks_106, axis=0)
         lx_max, ly_max = np.max(landmarks_106, axis=0)
+        refreshed_kps: np.ndarray | None = None
+        if face.kps is not None and face.kps.shape == (5, 2):
+            refreshed_kps = face.kps.copy()
+            refreshed_kps[0] = left_eye_c
+            refreshed_kps[1] = right_eye_c
         if (lx_max - lx_min) > 25.0 and (ly_max - ly_min) > 25.0:
             pad_x = (lx_max - lx_min) * 0.06
             pad_y_top = (ly_max - ly_min) * 0.16
@@ -302,12 +320,18 @@ class CascadeExpressionBackend(InferenceBackend):
                 x2=float(min(float(w), lx_max + pad_x)),
                 y2=float(min(float(h), ly_max + pad_y_bot)),
                 confidence=face.confidence,
-                kps=face.kps,
+                kps=refreshed_kps,
             )
             self._last_box = self._last_face.to_face_box()
 
-        # 环节 3：EmotiEffNet 8 类表情 + 连续效价 Valence / Arousal
-        aligned_face = align_and_crop_face(frame, face, output_size=224)
+        # 环节 3：EmotiEffNet 8 类表情 + 连续效价 Valence / Arousal（使用最新 106 点双眼中心对齐）
+        target_face = self._last_face if self._last_face is not None else face
+        aligned_face = align_and_crop_face(
+            frame,
+            target_face,
+            output_size=224,
+            eye_centers=(left_eye_c, right_eye_c),
+        )
         emo_out = np.asarray(self._run_emotion(aligned_face), dtype=np.float32).reshape(-1)
         if emo_out.size >= 10:
             probs_8 = _softmax(emo_out[:8])

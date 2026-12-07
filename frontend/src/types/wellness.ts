@@ -19,6 +19,7 @@ export interface AdviceCard {
   actions: string[];
   tcm_tip: string;
   voice_text: string;
+  voice_key?: string;
 }
 
 export interface MicroExpressionEvent {
@@ -40,11 +41,14 @@ export interface PhysioMetrics {
   lip_tension: number;
   head_pitch: number;
   head_yaw: number;
+  head_roll?: number;
   valence: number;
   arousal: number;
   micro_events_per_min: number;
   calibrated: boolean;
   calibration_progress: number;
+  distance_ratio?: number;
+  posture_status?: string;
 }
 
 export interface WellnessSnapshot {
@@ -80,6 +84,8 @@ export interface WellnessSnapshot {
   tts_backend: string;
   voice_event_id: number;
   voice_event_text: string;
+  voice_key?: string;
+  voice_local_played?: boolean;
 }
 
 export interface HealthReport {

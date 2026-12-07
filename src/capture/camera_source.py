@@ -32,6 +32,7 @@ class OpenCVFrameSource(FrameSource):
         self._height = height
         self._fps = fps
         self._cap: cv2.VideoCapture | None = None
+        self._looped = False
 
     @property
     def source_name(self) -> str:
@@ -64,9 +65,11 @@ class OpenCVFrameSource(FrameSource):
             return False, None
         ok, frame = self._cap.read()
         if not ok and self._source_type == "video":
-            # 演示视频播放到末尾自动循环
+            # 演示视频播放到末尾自动循环，并标记回绕事件供管线重置基线与滑窗
             self._cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
             ok, frame = self._cap.read()
+            if ok and frame is not None:
+                self._looped = True
         if not ok or frame is None:
             return False, None
         if (
@@ -77,6 +80,13 @@ class OpenCVFrameSource(FrameSource):
         ):
             frame = cv2.resize(frame, (self._width, self._height), interpolation=cv2.INTER_AREA)
         return True, frame
+
+    def consume_looped(self) -> bool:
+        """读取并清除演示视频循环回到开头的标记。"""
+        if self._looped:
+            self._looped = False
+            return True
+        return False
 
     def close(self) -> None:
         if self._cap is not None:

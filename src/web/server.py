@@ -16,6 +16,8 @@ from pydantic import BaseModel
 
 from src.common.config import AppConfig
 from src.pipeline.engine import AnalysisPipeline
+from src.wellness.rules import OFFLINE_VOICE_PRESETS
+from src.wellness.tts import DEFAULT_TTS_CLIPS_DIR
 
 logger = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -138,6 +140,21 @@ def create_app(cfg: AppConfig, pipeline: AnalysisPipeline | None = None) -> Fast
         custom_text = payload.text if payload is not None else None
         return active_pipeline.speak_advice_now(custom_text)
 
+    @app.get("/api/tts/audio/{voice_key}")
+    async def api_tts_audio(voice_key: str) -> Response:
+        clean_key = voice_key.strip().removesuffix(".wav")
+        if clean_key not in OFFLINE_VOICE_PRESETS:
+            raise HTTPException(status_code=404, detail="未找到对应的离线语音片段")
+        clips_dir = getattr(active_pipeline, "tts_clips_dir", DEFAULT_TTS_CLIPS_DIR)
+        wav_path = Path(clips_dir) / f"{clean_key}.wav"
+        if not wav_path.is_file():
+            raise HTTPException(status_code=404, detail="本地尚未生成该语音音频文件")
+        return FileResponse(
+            wav_path,
+            media_type="audio/wav",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+
     @app.post("/api/recalibrate")
     async def api_recalibrate() -> dict[str, str]:
         active_pipeline.recalibrate_baseline()
@@ -149,16 +166,18 @@ def create_app(cfg: AppConfig, pipeline: AnalysisPipeline | None = None) -> Fast
     @app.get("/api/video")
     async def api_video() -> StreamingResponse:
         async def frame_stream() -> AsyncGenerator[bytes, None]:
+            last_seq = -1
             try:
                 while True:
-                    jpeg = active_pipeline.get_latest_jpeg()
-                    if jpeg is not None:
+                    seq, jpeg = active_pipeline.get_latest_jpeg_with_seq()
+                    if jpeg is not None and seq != last_seq:
+                        last_seq = seq
                         yield (
                             b"--frame\r\n"
                             b"Content-Type: image/jpeg\r\n"
                             b"Cache-Control: no-cache\r\n\r\n" + jpeg + b"\r\n"
                         )
-                    await asyncio.sleep(0.06)
+                    await asyncio.sleep(0.035)
             except asyncio.CancelledError:
                 return
 
